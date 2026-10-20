@@ -56,6 +56,9 @@ dev = [
 # applied via sys.path.insert to every script/app entry point, is the
 # fix rather than a workaround for a workaround.
 pythonpath = ["src", "packages/spine/src"]
+# tests/unit and packages/spine/tests each have a test_scheduler.py and a test_storage_db.py. The default import mode needs unique
+# basenames, so a plain `pytest` from the repo root failed to collect. importlib mode loads each file by path.
+addopts = "--import-mode=importlib"
 
 [tool.uv.workspace]
 members = ["packages/spine"]
