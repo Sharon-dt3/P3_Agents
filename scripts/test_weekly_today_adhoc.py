@@ -47,7 +47,7 @@ def main() -> int:
     config = ChannelConfigStore().get_channel_config(CHANNEL_ID)
     gateway = LLMGateway()
     result = generate_and_persist_weekly_rollup(
-        CHANNEL_ID, date.today(), config, gateway, db_path=LIVE_DB_PATH,
+        CHANNEL_ID, date.today(), config, gateway, db_path=LIVE_DB_PATH,  # noqa: DTZ011
     )
     print("=" * 70)
     print(result.content)

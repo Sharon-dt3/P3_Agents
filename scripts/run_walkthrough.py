@@ -303,7 +303,7 @@ def _beat_4_delta_and_fixture(db_path, channel_ids):
     # legitimate reason those 3 rows exist by hand.
     KNOWN_HAND_ADDED_IDS = {"diff-short-01", "diff-threadoff-01", "diff-roster-01"}
     with tempfile.TemporaryDirectory() as tmp:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: PLW1510
             [sys.executable, str(PROJECT_ROOT / "scripts" / "generate_seed_fixtures.py")],
             cwd=tmp, capture_output=True, text=True,
         )

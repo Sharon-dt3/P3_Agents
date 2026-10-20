@@ -277,7 +277,7 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
     A fetch failure here skips this tick's nudge AND escalation work
     (both need a config), logged once, rather than only one of them
     silently running against no config."""
-    today = date.today()
+    today = date.today()  # noqa: DTZ011
     try:
         config = ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=db_path)
     except Exception as exc:  # noqa: BLE001
@@ -445,7 +445,7 @@ def main() -> int:
             "tenant_id": tenant_id, "client_id": client_id, "team_id": team_id,
             "gateway": gateway, "db_path": LIVE_DB_PATH,
         },
-        next_run_time=datetime.now(),  # run one immediately, don't wait a full interval
+        next_run_time=datetime.now(),  # run one immediately, don't wait a full interval  # noqa: DTZ005
     )
 
     # Self-healing: see _catch_up. First run ~90s after start, so the immediate
@@ -457,7 +457,7 @@ def main() -> int:
         kwargs={
             "config": config, "gateway": gateway, "publisher": publisher, "db_path": LIVE_DB_PATH,
         },
-        next_run_time=datetime.now() + timedelta(seconds=90),
+        next_run_time=datetime.now() + timedelta(seconds=90),  # noqa: DTZ005
     )
 
     day_of_week = ",".join(_DAY_NAMES[d] for d in config.working_days if d in _DAY_NAMES)

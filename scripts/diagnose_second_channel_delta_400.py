@@ -49,7 +49,7 @@ def show(label: str, resp: httpx.Response) -> None:
         body = resp.json()
         print("body:")
         print(json.dumps(body, indent=2)[:3000])
-    except Exception:
+    except Exception:  # noqa: BLE001
         print("body (non-JSON, first 2000 chars):")
         print(resp.text[:2000])
 

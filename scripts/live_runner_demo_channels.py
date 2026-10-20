@@ -182,7 +182,7 @@ def _run_nudges_and_escalations(*, channel_id: str, publisher, db_path: str) -> 
     own _run_nudges_and_escalations. For AI Agent -- Platform Standup
     (nudge_enabled=False) this logs DISABLED and returns -- not an
     error, the same harmless no-op run_nudge_job already documents."""
-    today = date.today()
+    today = date.today()  # noqa: DTZ011
     try:
         config = ChannelConfigStore().get_effective_config(channel_id, db_path=db_path)
     except Exception as exc:  # noqa: BLE001
@@ -252,7 +252,7 @@ def main() -> int:
                 "tenant_id": tenant_id, "client_id": client_id, "team_id": team_id,
                 "gateway": gateway, "db_path": LIVE_DB_PATH,
             },
-            next_run_time=datetime.now(),  # run one immediately, don't wait a full interval
+            next_run_time=datetime.now(),  # run one immediately, don't wait a full interval  # noqa: DTZ005
         )
 
         day_of_week = ",".join(_DAY_NAMES[d] for d in config.working_days if d in _DAY_NAMES)
