@@ -105,3 +105,14 @@ def test_the_same_inputs_always_give_the_same_report(config):
 def test_the_proposal_cites_one_reference_per_shown_entry():
     entries = [make_entry("acc-ann", MON, 60, entry_id="b"), make_entry("acc-ann", MON, 60, entry_id="a")]
     assert source_refs(entries) == ["jira:a", "jira:b"]
+
+
+def test_the_title_is_bold_not_a_single_hash_heading_because_teams_shows_that_as_plain_text(config):
+    from worklog.hours import breakdown_for_week
+
+    daily = render_daily(config, breakdown_for_day(config, [], MON))
+    weekly = render_weekly(config, breakdown_for_week(config, [], FRI))
+    for text in (daily, weekly):
+        first = text.splitlines()[0]
+        assert first.startswith("**Project P: time recorded") and first.endswith("**")
+        assert not any(line.startswith("# ") for line in text.splitlines())

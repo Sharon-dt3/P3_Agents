@@ -102,7 +102,7 @@ def _problem_lines(problems: Sequence[SourceProblem]) -> list[str]:
 
 
 def _header(title: str, problems: Sequence[SourceProblem]) -> list[str]:
-    lines = [f"# {title}", "", NOTE]
+    lines = [f"**{title}**", "", NOTE]  # bold, not "# ": Teams shows a single-hash heading as plain text with the hash in front
     if problems:
         lines += ["", f"**Incomplete:** {len(problems)} record(s) could not be read and are not counted. See the end of this report."]
     return [*lines, ""]

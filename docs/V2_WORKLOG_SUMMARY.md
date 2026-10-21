@@ -83,6 +83,9 @@ Teams posting needs `TEAMS_PUBLISHER_MODE=power_automate` and `POWER_AUTOMATE_FL
 so a post can never silently go nowhere. If a post fails, the report stays approved and unsent; approve it again to retry. Errors from the flow are cleaned of the
 flow's address before they reach the write log, the audit trail or a log line.
 
+**Done once, on 21 Oct 2026:** the test report was posted to teams-agent-test and checked in Teams. It arrived from the Workflows bot, and everything rendered except
+a single-hash title, which Teams shows as plain text with the hash; reports now start with a bold title instead.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.

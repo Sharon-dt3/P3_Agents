@@ -37,7 +37,7 @@ def test_the_test_project_makes_a_clearly_labelled_report_and_posts_nothing(tmp_
     text = "\n".join(out)
     assert code == 0
     assert "awaiting_approval" in text
-    assert "# V2 TEST (sample data, not real work records): time recorded on Tue 13 Oct" in text
+    assert "**V2 TEST (sample data, not real work records): time recorded on Tue 13 Oct**" in text
     assert not (tmp_path / "s.log").exists()
 
 
