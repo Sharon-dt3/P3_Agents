@@ -3,7 +3,7 @@
 # the report's title says so. Nothing is posted until a person approves a report AND chooses the Teams destination.
 project_id: v2-teams-test
 display_name: V2 TEST (sample data, not real work records)
-timezone: Asia/Colombo
+timezone: Asia/Colombo   # a region and a city, spelled exactly (Sri Lanka has one timezone). "Asia" or "Colombo" alone is refused.
 working_days: [Mon, Tue, Wed, Thu, Fri]
 non_working_dates: []
 expected_hours_per_day: 8

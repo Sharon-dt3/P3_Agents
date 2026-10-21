@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones
 
 import yaml
 from spine.config.calendar import WEEKDAY_NAMES
@@ -98,6 +99,23 @@ def _hhmm(value, where: str) -> str:
     if len(parts) != 2 or not all(p.isdigit() for p in parts) or not (0 <= int(parts[0]) < 24 and 0 <= int(parts[1]) < 60):
         raise ConfigError(f"{where}: {value!r} is not a time like 17:30")
     return f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+
+
+@lru_cache(maxsize=1)
+def _known_timezones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def _check_timezone(name: str, where: str) -> None:
+    """The name must be exactly one the timezone database lists, such as Asia/Colombo. A region alone ("Asia"), a city alone ("Colombo") or a
+    different capitalisation is refused, because some machines accept them and some do not, and a settings file must work on both."""
+    zones = _known_timezones()
+    if name in zones:
+        return
+    lowered = name.lower()
+    close = sorted(z for z in zones if z.lower() == lowered or z.lower().rsplit("/", 1)[-1] == lowered)[:3]
+    hint = f"; did you mean {' or '.join(close)}?" if close else ""
+    raise ConfigError(f"{where}: timezone {name!r} is not a timezone name like Asia/Colombo (a region and a city, spelled exactly){hint}")
 
 
 def _parse_approvers(raw, where: str) -> tuple[str, ...]:
@@ -282,10 +300,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         raise ConfigError(f"{where}: weekly_report_day {weekly_day!r} is not one of {', '.join(WEEKDAY_NAMES)}")
 
     timezone = str(_require(data, "timezone", where))
-    try:
-        ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError):
-        raise ConfigError(f"{where}: timezone {timezone!r} is not a timezone name like Asia/Colombo") from None
+    _check_timezone(timezone, where)
 
     return ProjectConfig(
         project_id=project_id,

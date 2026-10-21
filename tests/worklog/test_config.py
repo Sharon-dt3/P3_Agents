@@ -87,3 +87,29 @@ def test_an_unreadable_or_invalid_file_is_a_clear_error(tmp_path):
     bad.write_text("project_id: [unclosed", encoding="utf-8")
     with pytest.raises(ConfigError, match="not valid YAML"):
         load_project_config(bad)
+
+
+@pytest.mark.parametrize(
+    ("name", "hint"),
+    [
+        ("Asia", None),  # a region alone used to crash the loader with a file-system error
+        ("Colombo", "did you mean Asia/Colombo"),
+        ("asia/colombo", "did you mean Asia/Colombo"),  # accepted by some machines and not others, so refused everywhere
+        ("COLOMBO", "did you mean Asia/Colombo"),
+        ("IST", None),
+        ("UTC+5:30", None),
+        ("Asia/Colombo ", None),
+    ],
+)
+def test_a_timezone_that_is_not_an_exact_database_name_is_a_clear_error_never_a_crash(name, hint):
+    with pytest.raises(ConfigError, match="is not a timezone name like Asia/Colombo") as caught:
+        parse_project_config(project_data(timezone=name))
+    if hint:
+        assert hint in str(caught.value)
+    else:
+        assert "did you mean" not in str(caught.value)
+
+
+@pytest.mark.parametrize("name", ["Asia/Colombo", "Asia/Kolkata", "America/New_York", "Europe/London", "UTC"])
+def test_exact_timezone_names_are_accepted(name):
+    assert parse_project_config(project_data(timezone=name)).timezone == name

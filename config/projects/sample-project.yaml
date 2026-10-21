@@ -1,7 +1,7 @@
 # A fictional project, for running V2 end to end on the mock source. Names, accounts and links are invented.
 project_id: sample-project
 display_name: Sample Project
-timezone: Asia/Colombo
+timezone: Asia/Colombo   # a region and a city, spelled exactly (Sri Lanka has one timezone). "Asia" or "Colombo" alone is refused.
 working_days: [Mon, Tue, Wed, Thu, Fri]
 non_working_dates: []
 expected_hours_per_day: 8
