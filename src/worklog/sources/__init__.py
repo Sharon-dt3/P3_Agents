@@ -1,5 +1,10 @@
 """Where work records come from. Each source turns its own records into worklog.models.WorkEntry and nothing else."""
 
+from worklog.sources.azure_devops import (
+    AzureDevOpsSettings,
+    AzureDevOpsSource,
+    build_azure_devops_source,
+)
 from worklog.sources.base import (
     CompositeSource,
     SourceError,
@@ -18,6 +23,8 @@ from worklog.sources.excel import (
 from worklog.sources.mock import MockWorkRecordSource
 
 __all__ = [
+    "AzureDevOpsSettings",
+    "AzureDevOpsSource",
     "CompositeSource",
     "ExcelTimesheetSource",
     "MockWorkRecordSource",
@@ -27,6 +34,7 @@ __all__ = [
     "TimesheetFile",
     "TimesheetTemplate",
     "WorkRecordSource",
+    "build_azure_devops_source",
     "load_template",
     "parse_template",
     "read_source",
