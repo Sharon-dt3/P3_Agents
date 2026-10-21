@@ -68,6 +68,21 @@ blocked by it. It calls the same code as the command below, so a decision made i
 * **Each project names its sources** in its settings file (`jira`, `azure_devops`, `excel`, or `mock`), each with its own section. Credentials are
   never in the file: it names the secret, and the secret is read from `.env` or the environment.
 
+## First real post: the teams-agent-test channel
+
+`config/projects/v2-teams-test.yaml` is a test project that posts to the real teams-agent-test channel. Its records are invented and its report title says
+"V2 TEST (sample data, not real work records)". Only the approvers it lists can decide, and nothing is posted until one of them approves AND chooses Teams.
+
+    uv run python scripts/run_worklog_worker.py --check
+    uv run python scripts/run_worklog_worker.py --once --project v2-teams-test --kind daily --date 2026-10-13
+    uv run python scripts/worklog_approve.py list
+    uv run python scripts/worklog_approve.py show <id>
+    uv run python scripts/worklog_approve.py --publisher teams --as SharonS@digitalt3.com approve <id>
+
+Teams posting needs `TEAMS_PUBLISHER_MODE=power_automate` and `POWER_AUTOMATE_FLOW_URL` in `.env`; if the publisher is anything else the command stops and says so,
+so a post can never silently go nowhere. If a post fails, the report stays approved and unsent; approve it again to retry. Errors from the flow are cleaned of the
+flow's address before they reach the write log, the audit trail or a log line.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
