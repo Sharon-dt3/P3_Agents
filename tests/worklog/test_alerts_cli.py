@@ -118,3 +118,14 @@ def test_health_cannot_be_combined_with_a_run(tmp_path):
     mock_project(tmp_path)
     with pytest.raises(SystemExit):
         run(tmp_path, WED_NIGHT, "--health", "--once")
+
+
+def test_in_shadow_mode_an_alert_never_goes_to_the_reports_shadow_file_even_with_an_alerts_channel(tmp_path):
+    mock_project(tmp_path)
+    write_project(tmp_path, "p.yaml", project_id="p", sources=["mock"], mock={"entries": "entries.json"}, alerts={"channel": "ops-channel"})
+    run(tmp_path, TUE_EVENING, "--once", "--project", "p", "--kind", "daily", "--date", "2026-10-13")
+    code, text = run(tmp_path, WED_NIGHT, "--no-catch-up")
+    assert code == 0 and "ALERT run_missed p" in text
+    assert "has not run" in (tmp_path / ALERT_FILE).read_text(encoding="utf-8")
+    shadow = tmp_path / "data" / "logs" / "worklog_shadow.log"
+    assert not shadow.exists() or "has not run" not in shadow.read_text(encoding="utf-8")

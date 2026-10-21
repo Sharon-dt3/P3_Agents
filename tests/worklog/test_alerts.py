@@ -393,6 +393,43 @@ def test_the_health_job_runs_every_ten_minutes_and_never_overlaps(db, log_path):
     assert job.max_instances == 1
 
 
+def test_the_health_job_actually_runs_the_health_check(db, log_path):
+    w, _ = build(db, log_path, [runtime()], now=at(2026, 10, 14, 9))
+    assert w.scheduler().get_job("worklog_health").func == w.check_health
+
+
+def test_the_same_kind_of_problem_on_another_day_is_announced_again(db, log_path):
+    posts = RecordingPublisher()
+    w, clock = build(db, log_path, [runtime(alerts={"channel": "ops"})], now=at(2026, 10, 14, 9), publisher=posts)
+    clock["now"] = at(2026, 10, 14, 20)
+    assert [o.alert.kind for o in w.check_health()] == ["run_missed"]
+    clock["now"] = at(2026, 10, 15, 20)  # Thursday's run is now late as well
+    assert [o.alert.kind for o in w.check_health()] == ["run_missed"]
+    assert len(posts.posts) == 2
+    assert "2026-10-14" in posts.posts[0][1] and "2026-10-15" in posts.posts[1][1]
+
+
+def test_a_failure_on_another_day_is_announced_again(db, log_path):
+    posts = RecordingPublisher()
+    w, clock = build(db, log_path, [runtime(source=BrokenSource(), alerts={"channel": "ops"})], now=at(2026, 10, 14, 9), publisher=posts)
+    for day in (14, 15):
+        clock["now"] = at(2026, 10, day, 17, 30)
+        w.fire("a", DAILY)
+    assert len(posts.posts) == 2
+
+
+def test_a_failed_alert_hides_a_web_address_even_when_given_one_directly():
+    cfg = parse_project_config(project_data(project_id="a"))
+    alert = alerting.failed_alert(cfg, "daily", "2026-10-14", at(2026, 10, 14, 17, 30), "see https://secret.example.invalid/x?sig=ABC for more")
+    assert "secret.example.invalid" not in alert.text and "ABC" not in alert.text
+    assert "<address removed>" in alert.text
+
+
+def test_a_report_time_with_no_timezone_is_read_as_utc():
+    report = approval.ReportSummary("id", "a", "daily", "2026-10-14", "pending", False, "2026-10-14T12:00:00")
+    assert alerting._created(report) == datetime(2026, 10, 14, 12, tzinfo=ZoneInfo("UTC"))
+
+
 def test_describe_says_where_alerts_go_and_when(db, log_path):
     plain = runtime("plain")
     routed = runtime("routed", alerts={"channel": "ops-channel", "missed_after_minutes": 45, "approval_overdue_hours": 12})
