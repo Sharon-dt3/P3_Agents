@@ -86,6 +86,37 @@ flow's address before they reach the write log, the audit trail or a log line.
 **Done once, on 21 Oct 2026:** the test report was posted to teams-agent-test and checked in Teams. It arrived from the Workflows bot, and everything rendered except
 a single-hash title, which Teams shows as plain text with the hash; reports now start with a bold title instead.
 
+## People in different timezones
+
+A project has one timezone (its settings file), and each person can have their own. A person's records count toward **their own local day**, so a New York colleague who
+works 9 to 5 their time gets one full 8-hour day, not two short ones cut at Colombo's midnight.
+
+    timezone: Asia/Colombo
+    schedule:
+      report_for: previous_day      # the report is made the day after, once every timezone's day has ended
+      daily_report_time: "13:30"    # Colombo time. Must be after the slowest person's day ends (the settings refuse an earlier time and say which)
+      weekly_report_day: Sat        # covers Monday to Friday
+    people:
+      - person_id: sri
+        display_name: Sri
+        identities: {jira: [acc-sri]}
+      - person_id: nina
+        display_name: Nina
+        identities: {jira: [acc-nina]}
+        timezone: America/New_York
+      - person_id: indra
+        display_name: Indra
+        identities: {jira: [acc-indra]}
+        timezone: Asia/Kolkata
+
+* **Jira and Azure DevOps** records carry an exact moment, so they can be placed in any person's own day exactly. **Excel** rows are plain dates the person typed, which
+  are already their own day.
+* **Same-day or next-day.** `same_day` (the default) suits a team on one clock: the 17:30 report is about today. India and Sri Lanka share a clock, so they can use it together.
+  A team that includes the USA must use `previous_day`: a same-day report would judge a New York person's day before it has happened, so V2 refuses that combination.
+* **Reports are labelled.** A person in another timezone has it shown next to their name, and the report says each person's day is counted in their own timezone.
+* **Leave and holidays are per person** (`leave_dates`), because public holidays differ by country. Put a person's national holidays there.
+* **Names must be exact** (`Asia/Colombo`, not `Asia` or `Colombo`). A wrong name gets a clear message with a suggestion.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
