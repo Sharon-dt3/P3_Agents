@@ -70,6 +70,19 @@ if not DB_PATH.exists():
     st.stop()
 
 
+def _for_display(text: str) -> str:
+    """The report's headings are sized for a channel post. In the preview they are shrunk to fit a card. The 'Exact text' tab is not changed."""
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            lines.append("##### " + line[3:])
+        elif line.startswith("# "):
+            lines.append("#### " + line[2:])
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def _flash(result: approval.ActionResult) -> None:
     kind = {approval.SENT: "success", approval.REJECTED_OUTCOME: "warning"}.get(result.outcome, "error")
     st.session_state["flash"] = (kind, f"{result.proposal_id[:8]}: {result.outcome}: {result.detail}")
@@ -112,7 +125,7 @@ for report in reports:
             st.warning("Incomplete: some records could not be read and are not counted. The report lists them at the end.")
         preview, exact, trail = st.tabs(["Report", "Exact text to post", "Audit trail"])
         with preview:
-            st.markdown(proposal.payload["content"])
+            st.markdown(_for_display(proposal.payload["content"]))
         with exact:
             st.text(proposal.payload["content"])
         with trail:

@@ -197,3 +197,14 @@ def test_a_report_for_a_project_with_no_file_cannot_be_decided_but_can_be_read(e
     at.button(key=f"approve_{pid}").click().run()
     assert any("project file was not found" in e.value for e in at.error)
     assert any("- **Ann**: 8h of 8h" in t.value for t in at.text)
+
+
+def test_the_preview_shrinks_the_reports_headings_but_the_exact_text_does_not_change(env):
+    make_report(env)
+    at = start()
+    preview = next(m.value for m in at.markdown if "Ann" in m.value and "8h of 8h" in m.value)
+    assert preview.startswith("#### Project P: time recorded on Mon 12 Oct")
+    assert "\n##### Recorded a full day (1)" in preview
+    exact = next(t.value for t in at.text if "Ann" in t.value)
+    assert exact.startswith("# Project P: time recorded on Mon 12 Oct")
+    assert "\n## Recorded a full day (1)" in exact

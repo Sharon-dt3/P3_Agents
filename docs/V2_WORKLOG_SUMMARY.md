@@ -36,6 +36,16 @@ One worker serves every project file in `config/projects/`. A project is a setti
 
 ## Approving a report
 
+**On a web page** (the easiest way for a person who does not use the command line):
+
+    uv run streamlit run app/worklog_approvals.py --server.port 8503
+
+Open http://localhost:8503. Type your name in the sidebar, pick a report, read it as it will be posted (the "Exact text to post" tab is the literal
+text), and press Approve and send or Reject. The page is shadow by default; choosing Teams needs a tick-box confirmation, and rejecting is never
+blocked by it. It calls the same code as the command below, so a decision made in either place is identical and lands in the same audit trail.
+
+**On the command line:**
+
     uv run python scripts/worklog_approve.py list
     uv run python scripts/worklog_approve.py show 8911489c
     uv run python scripts/worklog_approve.py --as you@digitalt3.com approve 8911489c
