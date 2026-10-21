@@ -117,6 +117,40 @@ works 9 to 5 their time gets one full 8-hour day, not two short ones cut at Colo
 * **Leave and holidays are per person** (`leave_dates`), because public holidays differ by country. Put a person's national holidays there.
 * **Names must be exact** (`Asia/Colombo`, not `Asia` or `Colombo`). A wrong name gets a clear message with a suggestion.
 
+## When something goes wrong: alerts
+
+A report that does not appear is easy to miss, so the agent says so. Three situations raise an alert:
+
+| What happened | When it is announced |
+|---|---|
+| A run **failed**: a source could not be read, a project could not start (for example a missing token), or something unexpected broke | At once, with the reason |
+| A run was due and **nothing happened** (the worker is stopped, or never got to it) | After `missed_after_minutes` (default 120) |
+| A report is **stuck**: waiting for approval, or approved and not sent | After `approval_overdue_hours` (default 24) |
+
+* **What an alert says:** the project, which report, the day, when it was due, and a short reason with web addresses removed, plus the command to run it now. It never
+  contains a person's name, hours, a task or any report text, so it needs no approval.
+* **Where it goes:** always to a local file (`data/logs/worklog_alerts.log`, or `--alert-file`), and into the log. When the worker is started with `--publisher teams`
+  and the project names an alerts channel, also to that Teams channel. Use a channel for the people who look after the agent, not the project's report channel.
+* **Once only.** Each problem is announced once, however often it is checked. A problem that is fixed (the run later succeeds, or the report is decided on) stops
+  being reported. A Teams post that fails is retried for about an hour and the alert stays in the file.
+* **No false alarms at install:** nothing is reported for runs that were due before the worker was first started, or before a project was first added.
+* **Only the latest run of each report type is reported**, as with the catch-up. After a long outage you get one alert per report type, not one per missed day.
+
+Settings are optional, in the project file:
+
+    alerts:
+      channel: "19:...@thread.tacv2"   # Teams channel for alerts; leave out to use the alert file only
+      missed_after_minutes: 120        # 15 to 1440
+      approval_overdue_hours: 24       # 1 to 720
+
+**A stopped worker cannot announce that it is stopped.** So the same check runs on its own and needs no credentials:
+
+    uv run python scripts/run_worklog_worker.py --health                      # alert file only
+    uv run python scripts/run_worklog_worker.py --health --publisher teams    # also post to the alerts channel
+
+It prints each open problem, announces the new ones, and exits 1 while any problem is open, so a scheduler (cron, or a scheduled task on another
+machine that can see the same database) can run it every 15 minutes or so and flag a failure. The running worker also checks every 10 minutes by itself.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
@@ -136,7 +170,7 @@ works 9 to 5 their time gets one full 8-hour day, not two short ones cut at Colo
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
 * **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
   Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.
-* **Supervision and alerts** for a missed run or an unreadable source.
+* **A supervisor that restarts a killed worker, and log rotation.** Alerts exist (see above), but nothing restarts the worker for you.
 
 ## Decisions to confirm with the lead
 

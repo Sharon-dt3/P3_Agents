@@ -196,7 +196,7 @@ def test_the_scheduler_has_a_daily_and_a_weekly_job_per_project_each_in_its_own_
     new_york = runtime("new-york", timezone="America/New_York", schedule={"daily_report_time": "16:00", "weekly_report_day": "Thu", "weekly_report_time": "16:30"})
     w, _ = worker(db, [colombo, new_york], armed=at(2026, 10, 1), now=at(2026, 10, 12, 8))
     jobs = {j.id: j for j in w.scheduler().get_jobs()}
-    assert sorted(jobs) == ["worklog_daily:colombo", "worklog_daily:new-york", "worklog_weekly:colombo", "worklog_weekly:new-york"]
+    assert sorted(jobs) == ["worklog_daily:colombo", "worklog_daily:new-york", "worklog_health", "worklog_weekly:colombo", "worklog_weekly:new-york"]
     daily_ny = str(jobs["worklog_daily:new-york"].trigger)
     assert "hour='16'" in daily_ny and "minute='0'" in daily_ny
     assert str(jobs["worklog_daily:new-york"].trigger.timezone) == "America/New_York"
@@ -209,7 +209,7 @@ def test_the_scheduler_has_a_daily_and_a_weekly_job_per_project_each_in_its_own_
 
 def test_a_late_scheduled_fire_is_still_tolerated_for_hours(db):
     w, _ = worker(db, [runtime()], armed=at(2026, 10, 1), now=at(2026, 10, 12, 8))
-    assert all(j.misfire_grace_time == 6 * 3600 for j in w.scheduler().get_jobs())
+    assert all(j.misfire_grace_time == 6 * 3600 for j in w.scheduler().get_jobs() if j.id != "worklog_health")
 
 
 def test_two_projects_in_different_timezones_each_make_up_by_their_own_clock(db):

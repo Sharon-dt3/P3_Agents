@@ -12,6 +12,7 @@ V2 does the same job as P1 (publish what people did) but reads recorded time ins
 * **When:** a daily report on each project's working days and a weekly report on its weekly day, each in the project's own timezone. A run missed while the worker was stopped is made up (latest only, never auto-approved if more than 6 hours late).
 * **Timezones:** a project has a timezone and each person may have their own, so a person's records count toward their own day. Teams that span timezones (for example Colombo, India and the USA) use `report_for: previous_day`, and the settings refuse a report time earlier than anyone's day end.
 * **Safe by default:** a person approves every report, and approved reports go to a local shadow file unless Teams is chosen explicitly. A source that cannot be read posts nothing, and unreadable records are listed in the report, which is then marked "Incomplete". Every figure links to its source record.
+* **Alerts:** a run that failed, never happened, or a report nobody approved is announced once, with the reason and no names or hours. `--health` checks without credentials.
 * **Status:** built and tested against simulated systems only. It has not yet been run against a real Jira, Azure DevOps or timesheet. One real post to `teams-agent-test` has been made with sample data.
 
 Try it (sample project, nothing is posted):

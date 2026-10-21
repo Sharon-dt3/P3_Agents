@@ -36,6 +36,13 @@ publish:
   # A report names who recorded nothing, so a person approves every one. Turn on only when the lead agrees.
   auto_approve_after_first: false
 
+# Problems with the agent itself (a run that failed or never happened, a report nobody approved) go to the alert file. To also post them to a Teams
+# channel, give one here and start the worker with --publisher teams. Leave it to the people who look after the agent, not the report channel.
+# alerts:
+#   channel: "alerts-channel-id"
+#   missed_after_minutes: 120
+#   approval_overdue_hours: 24
+
 people:
   - person_id: nimal
     display_name: Nimal Perera

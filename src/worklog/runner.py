@@ -15,6 +15,10 @@ Make-up rules, taken from how P2 does it so the two agents behave the same way:
   * only the latest missed run of each job, and only within the look-back (default 72 hours);
   * a run more than six hours late is proposed for a person to approve and is never auto-approved, whatever the project allows;
   * a run that failed is not recorded as done, so the next start tries it again.
+
+Alerts (see worklog.alerts): a run that fails is remembered with its reason and announced at once; a run that is due and never happens is
+announced after a grace period; a report nobody decides on is announced after a day. A health job re-checks every few minutes, and the same
+check can be run alone (see health_alerts) so a stopped worker is still noticed.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from spine.config.calendar import WEEKDAY_NAMES, is_working_day
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
+from worklog import alerts as alerting
 from worklog import job
 from worklog.config import ProjectConfig
 from worklog.job import JobResult, Publisher
@@ -42,6 +47,7 @@ logger = logging.getLogger(__name__)
 DAILY = "daily"
 WEEKLY = "weekly"
 DEFAULT_CATCH_UP_HOURS = 72
+HEALTH_CHECK_MINUTES = 10
 HOLD_AFTER_HOURS = 6
 DONE_STATUSES = frozenset(
     {job.PUBLISHED, job.AWAITING_APPROVAL, job.REJECTED_STATUS, job.ALREADY_PUBLISHED, job.SKIPPED_NON_WORKING_DAY}
@@ -121,6 +127,7 @@ class Worker:
         ledger: RunLedger,
         catch_up_hours: float = DEFAULT_CATCH_UP_HOURS,
         now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        alert_delivery: alerting.AlertDelivery | None = None,
     ) -> None:
         self._runtimes = {rt.config.project_id: rt for rt in runtimes}
         self._publisher = publisher
@@ -128,6 +135,9 @@ class Worker:
         self._ledger = ledger
         self._catch_up_hours = catch_up_hours
         self._now = now_fn
+        self._alert_store = alerting.AlertStore(db_path)
+        self._alert_delivery = alert_delivery
+        self._first_seen = {pid: self._alert_store.first_seen(pid, now_fn()) for pid in self._runtimes}
 
     @property
     def runtimes(self) -> list[ProjectRuntime]:
@@ -160,13 +170,18 @@ class Worker:
         logger.info("worklog %s %s project=%s status=%s: %s", kind, day, project_id, result.status, result.detail)
         if result.status in DONE_STATUSES:
             self._ledger.record(job_id(project_id, kind), self.scheduled_for(config, kind, day), self._now())
+        elif result.status == job.FAILED:
+            self._alert_store.record_failure(job_id(project_id, kind), self.scheduled_for(config, kind, day), result.detail, self._now())
         return result
 
     def fire(self, project_id: str, kind: str) -> JobResult:
         """What the scheduler calls at the project's time: today in the project's own timezone."""
         config = self._runtimes[project_id].config
         today = self._now().astimezone(ZoneInfo(config.timezone)).date()
-        return self.execute(project_id, kind, today - timedelta(days=config.day_offset))
+        result = self.execute(project_id, kind, today - timedelta(days=config.day_offset))
+        if result.status == job.FAILED:
+            self.check_health()  # a failure is announced now, not at the next scheduled check
+        return result
 
     def _latest_due(self, config: ProjectConfig, kind: str, now: datetime, floor: datetime) -> tuple[date, datetime] | None:
         zone = ZoneInfo(config.timezone)
@@ -204,6 +219,42 @@ class Worker:
             done.append((makeup, result))
         return done
 
+    def health_alerts(self, now: datetime | None = None) -> list[alerting.Alert]:
+        """Every problem found right now: runs that failed or never happened, and reports nobody has decided on. Sends nothing."""
+        now = now or self._now()
+        found: list[alerting.Alert] = []
+        for runtime in self._runtimes.values():
+            config = runtime.config
+            floor = max(self._ledger.armed_at, self._first_seen[config.project_id])
+            for kind in (DAILY, WEEKLY):
+                due_run = self._latest_due(config, kind, now, floor)
+                if due_run is None:
+                    continue
+                day, due = due_run
+                jid = job_id(config.project_id, kind)
+                if self._ledger.has_run(jid, due):
+                    continue
+                reason = self._alert_store.failure_for(jid, due)
+                if reason is not None:
+                    found.append(alerting.failed_alert(config, kind, day.isoformat(), due, reason))
+                elif now - due >= timedelta(minutes=config.alert_after_minutes):
+                    found.append(alerting.missed_alert(config, kind, day.isoformat(), due, now - due))
+        found.extend(alerting.approval_alerts(self._db_path, [rt.config for rt in self._runtimes.values()], now))
+        return found
+
+    def check_health(self, now: datetime | None = None) -> list[alerting.Outcome]:
+        """Find the problems and announce the ones not announced before. Never raises: a broken alert must not stop the worker."""
+        now = now or self._now()
+        try:
+            problems = self.health_alerts(now)
+            if self._alert_delivery is None:
+                return []
+            channels = {rt.config.project_id: rt.config.alert_channel_id for rt in self._runtimes.values()}
+            return self._alert_delivery.deliver(problems, channels, now)
+        except Exception:
+            logger.exception("worklog health check failed")
+            return []
+
     def scheduler(self) -> BackgroundScheduler:
         """A scheduler with a daily and a weekly job per project, each in its project's timezone. Not started: the caller starts it."""
         scheduler = BackgroundScheduler()
@@ -222,6 +273,7 @@ class Worker:
             self.fire,
             lambda c: {"project_id": c.project_id, "kind": WEEKLY},
         )
+        scheduler.add_job(self.check_health, "interval", minutes=HEALTH_CHECK_MINUTES, id="worklog_health", coalesce=True, max_instances=1)
         return scheduler
 
     def describe(self) -> list[str]:
@@ -238,6 +290,8 @@ class Worker:
                 lines.append(f"  reports are made the day after, about the day that has just ended in every timezone: daily at {c.daily_report_time} on {', '.join(_fire_days(c))}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
             else:
                 lines.append(f"  daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
+            where = "the alert file only" if not c.alert_channel_id else f"the alert file and Teams channel {c.alert_channel_id} (when started with --publisher teams)"
+            lines.append(f"  alerts go to {where}; a missed run is reported after {c.alert_after_minutes} minutes, a report nobody decides on after {c.approval_overdue_hours} hours")
             zones = sorted({p.timezone for p in c.people if p.timezone and p.timezone != c.timezone})
             if zones:
                 lines.append(f"  people also work in: {', '.join(zones)}")

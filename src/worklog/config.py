@@ -62,6 +62,9 @@ class ProjectConfig:
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
+    alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
+    alert_after_minutes: int = 120  # a run that has not happened this long after its time is reported as missed
+    approval_overdue_hours: int = 24  # a report waiting for a decision (or approved and not sent) this long is reported
 
     @property
     def day_offset(self) -> int:
@@ -218,6 +221,20 @@ def _web_address(raw: dict, key: str, where: str) -> str:
     return value.rstrip("/")
 
 
+def _parse_alerts(raw, where: str) -> tuple[str | None, int, int]:
+    """The optional `alerts` section: (channel, minutes before a missed run is reported, hours before a stuck report is reported)."""
+    if raw is None:
+        return None, 120, 24
+    section = _mapping(raw, f"{where} alerts")
+    unknown = sorted(set(section) - {"channel", "missed_after_minutes", "approval_overdue_hours"})
+    if unknown:
+        raise ConfigError(f"{where} alerts: unknown setting {', '.join(map(repr, unknown))}; the settings are channel, missed_after_minutes and approval_overdue_hours")
+    channel = _string(section, "channel", f"{where} alerts")
+    minutes = _whole(section, "missed_after_minutes", f"{where} alerts", 15, 1440)
+    hours = _whole(section, "approval_overdue_hours", f"{where} alerts", 1, 720)
+    return channel, minutes if minutes is not None else 120, hours if hours is not None else 24
+
+
 def _parse_jira(raw, where: str, timezone: str) -> JiraSettings | None:
     if raw is None:
         return None
@@ -364,6 +381,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         raise ConfigError(f"{where}: schedule.report_for must be one of {', '.join(REPORT_FOR)}, got {report_for!r}")
     daily_time = _hhmm(schedule.get("daily_report_time", "17:30"), f"{where} daily_report_time")
     _check_timezones_fit(where, timezone, people, report_for, daily_time)
+    alert_channel, alert_minutes, approval_hours = _parse_alerts(data.get("alerts"), where)
 
     return ProjectConfig(
         project_id=project_id,
@@ -386,6 +404,9 @@ def parse_project_config(data: dict) -> ProjectConfig:
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),
         report_for=report_for,
+        alert_channel_id=alert_channel,
+        alert_after_minutes=alert_minutes,
+        approval_overdue_hours=approval_hours,
     )
 
 

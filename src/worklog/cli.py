@@ -3,7 +3,10 @@
   --check                          load every project, build its sources, print what would run, and exit. Reads no records and posts nothing.
   --once --project P --kind K --date D
                                    run one daily or weekly job now, print the result and the report. In shadow mode (the default) nothing is posted.
-  (neither)                        make up missed runs, then run the scheduler until stopped.
+  --health                         look for problems (a run that failed or never happened, a report nobody decided on), announce new ones, and exit.
+                                   Needs no credentials and reads no records, so it can run from another machine against the same database.
+                                   Exits 1 while any problem is open, so a scheduler can flag it.
+  (neither)                        make up missed runs, then run the scheduler until stopped. Problems are announced as they are found.
 
 The publisher is `shadow` unless asked otherwise: reports are written to a local file and nothing leaves the machine.
 """
@@ -20,10 +23,12 @@ from pathlib import Path
 from spine.approval.proposals import ProposalStore
 
 from p1.storage.db import init_db
+from worklog.alerts import AlertDelivery, AlertStore, Outcome
 from worklog.publishers import SHADOW, TEAMS, build_publisher
 from worklog.runner import (
     DAILY,
     DEFAULT_CATCH_UP_HOURS,
+    HEALTH_CHECK_MINUTES,
     WEEKLY,
     ProjectRuntime,
     RunLedger,
@@ -40,11 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", default="data/worklog.db", help="the database for proposals and the run ledger")
     parser.add_argument("--publisher", choices=[SHADOW, TEAMS], default=SHADOW, help="shadow writes to a file; teams uses P1's Teams publisher")
     parser.add_argument("--shadow-file", default="data/logs/worklog_shadow.log")
+    parser.add_argument("--alert-file", default="data/logs/worklog_alerts.log", help="every alert is written here; with --publisher teams it is also posted to the project's alerts channel")
     parser.add_argument("--catch-up-hours", type=float, default=DEFAULT_CATCH_UP_HOURS)
     parser.add_argument("--no-catch-up", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check the projects and exit")
     mode.add_argument("--once", action="store_true", help="run one job now")
+    mode.add_argument("--health", action="store_true", help="check for problems, announce the new ones, and exit")
     parser.add_argument("--project", help="with --once: the project id")
     parser.add_argument("--kind", choices=[DAILY, WEEKLY], help="with --once: daily or weekly")
     parser.add_argument("--date", help="with --once: the day to report on, like 2026-10-12 (the last day, for weekly)")
@@ -80,6 +87,9 @@ def main(
             return 2
         projects = [c for c in projects if c.project_id in set(args.only)]
 
+    if args.health:
+        return _health(args, projects, base, now_fn, print_fn)
+
     runtimes = []
     for config in projects:
         source, problem = try_build_sources(config, secrets, base_dir=base)
@@ -100,7 +110,10 @@ def main(
         print_fn(f"could not set up the publisher: {exc}")
         return 2
     ledger = RunLedger(db_path, now=now_fn())
-    worker = Worker(runtimes, publisher=publisher, db_path=db_path, ledger=ledger, catch_up_hours=args.catch_up_hours, now_fn=now_fn)
+    delivery = AlertDelivery(AlertStore(db_path), base / args.alert_file, publisher if args.publisher == TEAMS else None)
+    worker = Worker(
+        runtimes, publisher=publisher, db_path=db_path, ledger=ledger, catch_up_hours=args.catch_up_hours, now_fn=now_fn, alert_delivery=delivery
+    )
 
     if args.once:
         if not (args.project and args.kind and args.date):
@@ -133,6 +146,9 @@ def main(
             print_fn(f"Catch-up: {makeup.project_id} {makeup.kind} for {makeup.day} ({makeup.late_hours:.1f}h late): {result.status}")
         if not made_up:
             print_fn("Catch-up: nothing was missed.")
+    for outcome in worker.check_health():
+        print_fn(_describe(outcome))
+    print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to each project's alerts channel" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
     scheduler = worker.scheduler()
     scheduler.start()
     print_fn("Worker running. Ctrl-C to stop.")
@@ -147,6 +163,41 @@ def main(
     finally:
         scheduler.shutdown(wait=False)
     return 0
+
+
+def _describe(outcome: Outcome) -> str:
+    alert = outcome.alert
+    where = "posted to Teams" if outcome.posted else (f"NOT posted ({outcome.note})" if outcome.posted is False else "written to the alert file")
+    if outcome.posted is None and outcome.note:
+        where = f"written to the alert file ({outcome.note})"
+    return f"ALERT {alert.kind} {alert.project_id}: {alert.text.splitlines()[0].strip('*')} -> {where}"
+
+
+def _health(args: argparse.Namespace, projects: list, base: Path, now_fn: Callable[[], datetime], print_fn: Callable[[str], None]) -> int:
+    db_path = base / args.db
+    if not db_path.exists():
+        print_fn(f"There is no database at {args.db} yet, so nothing has run and there is nothing to check.")
+        return 0
+    init_db(db_path)
+    try:
+        # the Teams publisher is built only when asked for; checking needs no source and so no credential
+        alert_publisher = build_publisher(TEAMS, shadow_path=base / args.shadow_file) if args.publisher == TEAMS else None
+    except (RuntimeError, ValueError) as exc:
+        print_fn(f"could not set up the publisher: {exc}")
+        return 2
+    now = now_fn()
+    runtimes = [ProjectRuntime(config, None, None) for config in projects]
+    delivery = AlertDelivery(AlertStore(db_path), base / args.alert_file, alert_publisher)
+    worker = Worker(
+        runtimes, publisher=build_publisher(SHADOW, shadow_path=base / args.shadow_file), db_path=db_path, ledger=RunLedger(db_path, now=now), now_fn=now_fn, alert_delivery=delivery
+    )
+    problems = worker.health_alerts(now)
+    announced = {o.alert.key: o for o in worker.check_health(now)}
+    for alert in problems:
+        outcome = announced.get(alert.key)
+        print_fn(_describe(outcome) if outcome else f"OPEN {alert.kind} {alert.project_id}: {alert.text.splitlines()[0].strip('*')} (already announced)")
+    print_fn(f"Health: {len(problems)} problem(s) open, {len(announced)} announced now." if problems else "Health: no problems found.")
+    return 1 if problems else 0
 
 
 def configure_logging() -> None:
