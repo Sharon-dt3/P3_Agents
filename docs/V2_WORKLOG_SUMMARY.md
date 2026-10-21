@@ -34,6 +34,21 @@ One worker serves every project file in `config/projects/`. A project is a setti
     uv run python scripts/run_worklog_worker.py --once --project sample-project --kind daily --date 2026-10-13
     uv run python scripts/run_worklog_worker.py                  # make up missed runs, then run on schedule until stopped
 
+## Approving a report
+
+    uv run python scripts/worklog_approve.py list
+    uv run python scripts/worklog_approve.py show 8911489c
+    uv run python scripts/worklog_approve.py --as you@digitalt3.com approve 8911489c
+    uv run python scripts/worklog_approve.py --as you@digitalt3.com reject 8911489c --reason "wrong week"
+
+* Approving **sends at once**, through the write guard, to the shadow file by default or to Teams with `--publisher teams`. An approved report whose
+  send failed stays approved, and approving it again retries. A report is never sent twice, and a rejected one is never sent.
+* **Who may decide:** the project's file can list `publish.approvers`. If it does, only they are accepted. If it does not, anyone who names
+  themselves is, so list approvers for any real project. The name is declared on the command line, as in P1's dashboard: this is not a login.
+* **The audit trail** (`show` prints it) records who created, approved, rejected and sent each report, and why a report was rejected. It never
+  holds report text or a web address.
+* This is separate from P1's `approve_cli.py`. Do not use that one on these reports.
+
 * **Shadow mode is the default.** Reports are proposed for a person to approve, and an approved report is written to
   `data/logs/worklog_shadow.log` instead of being posted. Add `--publisher teams` only when you mean it.
 * **One project cannot stop another.** A project with a missing secret or a bad template is listed as "CANNOT START" with its reason, and the
@@ -60,8 +75,8 @@ One worker serves every project file in `config/projects/`. A project is a setti
 * **The real connectors.** Jira worklogs, Azure DevOps time and Excel timesheets. Research is done; the open questions are in
   the list below.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
-* **Delivery to Teams for real, and the approval path.** Today an approved report is written to the shadow file. Posting to Teams and approving from the
-  existing dashboard or cards are not wired for V2 yet.
+* **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
+  Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.
 * **Supervision and alerts** for a missed run or an unreadable source.
 
 ## Decisions to confirm with the lead

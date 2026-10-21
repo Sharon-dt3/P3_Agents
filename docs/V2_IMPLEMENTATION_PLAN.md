@@ -96,6 +96,7 @@ rule-breaking mutations were all caught by a test.
 | WLK-25 | Daily and weekly schedules per project timezone; make-up of missed runs after a stop (latest only, never before the ledger existed, late runs never auto-approved) | Done | Tests, including two timezones |
 | WLK-26 | Generic worker: every file in `config/projects/` is served, one project that cannot start does not stop the others | Done | Tests. `scripts/run_worklog_worker.py` |
 | WLK-28 | Shadow mode, the default: reports go to a local file and nothing is posted | Done | Tests |
+| WLK-27 (part) | Approve, reject, list and show commands; named approver and optional approvers list; sending through the write guard; audit trail without report text or addresses | Done | Tests. Teams posting not yet tried against the real flow. Approval cards and a dashboard view are not built |
 
 Every rule above was also checked by deliberately breaking it and confirming a test fails (over 100 such checks so far; three gaps were found this way and fixed:
 the Jira lookback, the escaping of Azure DevOps project names, and the log redaction). A simulated source proves the logic. It cannot prove the real system behaves as documented,

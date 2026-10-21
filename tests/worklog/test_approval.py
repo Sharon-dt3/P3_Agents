@@ -151,8 +151,9 @@ def test_rejecting_keeps_the_reason_and_the_report_is_never_sent(db):
     assert read_audit(db, pid)[-1]["details"]["reason"] == "wrong week"
     publisher = RecordingPublisher()
     later = approval.approve_and_send(pid, approver_id="lead@example.invalid", publisher=publisher, db_path=db)
-    assert later.outcome == approval.REFUSED and "rejected" in later.detail
+    assert (later.outcome, later.detail) == (approval.REFUSED, "this report was rejected and cannot be sent")
     assert publisher.posts == []
+    assert approval.list_reports(db) == []  # a rejected report is not waiting any more
 
 
 def test_a_decided_report_cannot_be_rejected(db):
@@ -297,3 +298,19 @@ def test_the_command_defaults_to_the_shadow_publisher(tmp_path):
     pid = cli_base(tmp_path)
     cli(tmp_path, "--as", "a", "approve", pid[:8])
     assert (tmp_path / "data" / "logs" / "worklog_shadow.log").exists()
+
+
+def test_the_command_exits_with_an_error_when_a_decision_is_refused(tmp_path):
+    pid = cli_base(tmp_path)
+    assert cli(tmp_path, "--as", "lead@example.invalid", "approve", pid[:8])[0] == 0
+    code, text = cli(tmp_path, "--as", "lead@example.invalid", "approve", pid[:8])
+    assert code == 1 and text == "refused: this report was already sent"
+    code, text = cli(tmp_path, "--as", "lead@example.invalid", "reject", pid[:8])
+    assert code == 1 and text.startswith("refused:")
+
+
+def test_a_rejected_report_drops_out_of_the_pending_list(tmp_path):
+    pid = cli_base(tmp_path)
+    assert cli(tmp_path, "list")[1].startswith(pid[:8])
+    cli(tmp_path, "--as", "lead@example.invalid", "reject", pid[:8])
+    assert cli(tmp_path, "list")[1] == "No pending reports."
