@@ -238,6 +238,7 @@ class AzureDevOpsSource:
                         project_key=self._s.project,
                         identity_display=editor.get("displayName"),
                         recorded_at=moment,
+                        started_at=moment,
                     )
                 )
         entries.sort(key=lambda e: (e.work_date, e.entry_id))

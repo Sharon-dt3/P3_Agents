@@ -7,10 +7,10 @@ in a customer timesheet. They are listed by hand here, and a loading error names
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
-from zoneinfo import available_timezones
+from zoneinfo import ZoneInfo, available_timezones
 
 import yaml
 from spine.config.calendar import WEEKDAY_NAMES
@@ -36,7 +36,8 @@ class PersonConfig:
     display_name: str
     identities: tuple[tuple[str, str], ...]  # (source, identity as that source writes it)
     expected_minutes_per_day: int | None = None  # None means the project's own
-    leave_dates: frozenset[date] = frozenset()
+    leave_dates: frozenset[date] = frozenset()  # days off: leave, or a public holiday in the person's own country
+    timezone: str | None = None  # where the person works, when that differs from the project's; None means the project's own
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,15 @@ class ProjectConfig:
     azure_devops: AzureDevOpsSettings | None = None
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
+    report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
+
+    @property
+    def day_offset(self) -> int:
+        """How many days after the day a report covers it is made: 0 for same_day, 1 for previous_day."""
+        return 1 if self.report_for == "previous_day" else 0
+
+    def timezone_for(self, person: PersonConfig) -> str:
+        return person.timezone or self.timezone
 
     def expected_for(self, person: PersonConfig) -> int:
         return person.expected_minutes_per_day if person.expected_minutes_per_day is not None else self.expected_minutes_per_day
@@ -116,6 +126,49 @@ def _check_timezone(name: str, where: str) -> None:
     close = sorted(z for z in zones if z.lower() == lowered or z.lower().rsplit("/", 1)[-1] == lowered)[:3]
     hint = f"; did you mean {' or '.join(close)}?" if close else ""
     raise ConfigError(f"{where}: timezone {name!r} is not a timezone name like Asia/Colombo (a region and a city, spelled exactly){hint}")
+
+
+REPORT_FOR = ("same_day", "previous_day")
+_WINTER = date(2026, 1, 14)
+_SUMMER = date(2026, 7, 14)
+
+
+def _utc_offsets(name: str) -> tuple[timedelta | None, timedelta | None]:
+    zone = ZoneInfo(name)
+    return tuple(datetime.combine(day, time(12), tzinfo=zone).utcoffset() for day in (_WINTER, _SUMMER))  # type: ignore[return-value]
+
+
+def _check_timezones_fit(where: str, project_tz: str, people: list[PersonConfig], report_for: str, report_time: str) -> None:
+    """A report can only judge a day that has ended for the person it judges.
+
+    same_day: the report is made on the day itself, so everyone must be on the project's clock (the same offset in winter and in summer).
+    previous_day: the report is made the next day at report_time in the project's timezone, so that moment must be at or after midnight, in each
+    person's own timezone, ending the day being judged. The error says what time would work."""
+    project_zone = ZoneInfo(project_tz)
+    project_offsets = _utc_offsets(project_tz)
+    hour, minute = (int(part) for part in report_time.split(":"))
+    for person in people:
+        if not person.timezone or person.timezone == project_tz:
+            continue
+        if report_for == "same_day":
+            if _utc_offsets(person.timezone) != project_offsets:
+                raise ConfigError(
+                    f"{where} person {person.person_id}: works in {person.timezone}, which is not on the project's clock ({project_tz}), so a same-day report would "
+                    "judge their day before it has happened. Set schedule.report_for: previous_day."
+                )
+            continue
+        needed: time | None = None
+        for sample in (_WINTER, _SUMMER):
+            report_moment = datetime.combine(sample + timedelta(days=1), time(hour, minute), tzinfo=project_zone)
+            day_end = datetime.combine(sample + timedelta(days=1), time(0, 0), tzinfo=ZoneInfo(person.timezone))
+            if report_moment < day_end:
+                at = day_end.astimezone(project_zone).time()
+                needed = at if needed is None or at > needed else needed
+        if needed is not None:
+            raise ConfigError(
+                f"{where} person {person.person_id}: their day in {person.timezone} ends at {needed.strftime('%H:%M')} {project_tz} the next day, which is after "
+                f"the report time {report_time}. Set schedule.daily_report_time to {needed.strftime('%H:%M')} or later."
+            )
 
 
 def _parse_approvers(raw, where: str) -> tuple[str, ...]:
@@ -283,6 +336,10 @@ def parse_project_config(data: dict) -> ProjectConfig:
         if not identities:
             raise ConfigError(f"{pwhere}: needs at least one identity, or nothing they record can be matched to them")
         own_expected = raw.get("expected_hours_per_day")
+        person_tz = raw.get("timezone")
+        if person_tz is not None:
+            person_tz = str(person_tz)
+            _check_timezone(person_tz, f"{pwhere}")
         people.append(
             PersonConfig(
                 person_id=person_id,
@@ -290,6 +347,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
                 identities=tuple(identities),
                 expected_minutes_per_day=_minutes(own_expected, f"{pwhere} expected_hours_per_day") if own_expected is not None else None,
                 leave_dates=_dates(raw.get("leave_dates"), f"{pwhere} leave_dates"),
+                timezone=person_tz,
             )
         )
 
@@ -301,6 +359,11 @@ def parse_project_config(data: dict) -> ProjectConfig:
 
     timezone = str(_require(data, "timezone", where))
     _check_timezone(timezone, where)
+    report_for = str(schedule.get("report_for", "same_day"))
+    if report_for not in REPORT_FOR:
+        raise ConfigError(f"{where}: schedule.report_for must be one of {', '.join(REPORT_FOR)}, got {report_for!r}")
+    daily_time = _hhmm(schedule.get("daily_report_time", "17:30"), f"{where} daily_report_time")
+    _check_timezones_fit(where, timezone, people, report_for, daily_time)
 
     return ProjectConfig(
         project_id=project_id,
@@ -313,7 +376,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         people=tuple(people),
         sources=sources,
         target_channel_id=str(_require(publish, "target_channel_id", f"{where} publish")),
-        daily_report_time=_hhmm(schedule.get("daily_report_time", "17:30"), f"{where} daily_report_time"),
+        daily_report_time=daily_time,
         weekly_report_day=weekly_day,
         weekly_report_time=_hhmm(schedule.get("weekly_report_time", "17:45"), f"{where} weekly_report_time"),
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
@@ -322,6 +385,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),
+        report_for=report_for,
     )
 
 

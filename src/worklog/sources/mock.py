@@ -51,6 +51,7 @@ class MockWorkRecordSource:
                         source_version=raw.get("source_version"),
                         identity_display=raw.get("identity_display"),
                         recorded_at=datetime.fromisoformat(raw["recorded_at"]) if raw.get("recorded_at") else None,
+                        started_at=datetime.fromisoformat(raw["started_at"]) if raw.get("started_at") else None,
                     )
                 )
             except (ValueError, TypeError) as exc:

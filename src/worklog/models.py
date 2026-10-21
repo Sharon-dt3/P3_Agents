@@ -34,6 +34,7 @@ class WorkEntry:
     source_version: str | None = None  # for a file: which version of it was read
     identity_display: str | None = None  # the name the source shows for the person
     recorded_at: datetime | None = None  # when the entry was created or last edited, with a timezone
+    started_at: datetime | None = None  # the exact moment the work is dated to, with a timezone; None for a plain date such as an Excel row
 
     def __post_init__(self) -> None:
         if self.minutes < 0:
@@ -42,6 +43,8 @@ class WorkEntry:
             raise ValueError(f"{self.source} entry {self.entry_id}: kind must be {LOGGED!r} or {DERIVED!r}, got {self.kind!r}")
         if self.recorded_at is not None and self.recorded_at.tzinfo is None:
             raise ValueError(f"{self.source} entry {self.entry_id}: recorded_at needs a timezone")
+        if self.started_at is not None and self.started_at.tzinfo is None:
+            raise ValueError(f"{self.source} entry {self.entry_id}: started_at needs a timezone")
 
     @property
     def key(self) -> tuple[str, str]:
@@ -67,6 +70,7 @@ class PersonDay:
     recorded_minutes: int
     entries: tuple[WorkEntry, ...] = ()
     not_expected_reason: str | None = None  # "on leave" | "non-working day" when status is NOT_EXPECTED
+    timezone: str | None = None  # the person's own timezone, when it differs from the project's, so the report can say whose day this is
 
     @property
     def shortfall_minutes(self) -> int:
@@ -94,6 +98,7 @@ class PersonWeek:
     display_name: str
     days: tuple[PersonDay, ...]
     task_minutes: tuple[tuple[str, int], ...] = field(default=())  # (description, minutes), largest first
+    timezone: str | None = None
 
     @property
     def expected_minutes(self) -> int:

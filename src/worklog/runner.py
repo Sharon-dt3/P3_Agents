@@ -52,6 +52,12 @@ def job_id(project_id: str, kind: str) -> str:
     return f"worklog_{kind}:{project_id}"
 
 
+def _fire_days(config: ProjectConfig) -> list[str]:
+    """The days the daily job fires: each working day, or the day after each one when reports are made the next day."""
+    shift = config.day_offset
+    return [WEEKDAY_NAMES[(WEEKDAY_NAMES.index(d) + shift) % 7] for d in config.working_days]
+
+
 def _clock(text: str) -> time:
     hour, minute = (int(part) for part in text.split(":"))
     return time(hour, minute)
@@ -130,7 +136,7 @@ class Worker:
     @staticmethod
     def scheduled_for(config: ProjectConfig, kind: str, day: date) -> datetime:
         text = config.daily_report_time if kind == DAILY else config.weekly_report_time
-        return datetime.combine(day, _clock(text), tzinfo=ZoneInfo(config.timezone))
+        return datetime.combine(day + timedelta(days=config.day_offset), _clock(text), tzinfo=ZoneInfo(config.timezone))
 
     def execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool = True) -> JobResult:
         """Run one job for one project and day, and record it as done if it was. Never raises for a project's own problems."""
@@ -160,14 +166,14 @@ class Worker:
         """What the scheduler calls at the project's time: today in the project's own timezone."""
         config = self._runtimes[project_id].config
         today = self._now().astimezone(ZoneInfo(config.timezone)).date()
-        return self.execute(project_id, kind, today)
+        return self.execute(project_id, kind, today - timedelta(days=config.day_offset))
 
     def _latest_due(self, config: ProjectConfig, kind: str, now: datetime, floor: datetime) -> tuple[date, datetime] | None:
         zone = ZoneInfo(config.timezone)
         day = now.astimezone(zone).date()
         oldest = floor.astimezone(zone).date()
         while day >= oldest:
-            fires = is_working_day(day, config) if kind == DAILY else WEEKDAY_NAMES[day.weekday()] == config.weekly_report_day
+            fires = is_working_day(day, config) if kind == DAILY else WEEKDAY_NAMES[(day + timedelta(days=config.day_offset)).weekday()] == config.weekly_report_day
             if fires:
                 due = self.scheduled_for(config, kind, day)
                 if due <= now:
@@ -205,7 +211,7 @@ class Worker:
         add_scheduled_jobs(
             scheduler,
             configs,
-            lambda c: ScheduleSpec(job_id(c.project_id, DAILY), c.timezone, list(c.working_days), [], _clock(c.daily_report_time)),
+            lambda c: ScheduleSpec(job_id(c.project_id, DAILY), c.timezone, _fire_days(c), [], _clock(c.daily_report_time)),
             self.fire,
             lambda c: {"project_id": c.project_id, "kind": DAILY},
         )
@@ -228,5 +234,11 @@ class Worker:
             c = rt.config
             state = "sources ready" if rt.source is not None else f"CANNOT START: {rt.problem}"
             lines.append(f"{c.project_id} ({c.timezone}): {state}")
-            lines.append(f"  daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
+            if c.report_for == "previous_day":
+                lines.append(f"  reports are made the day after, about the day that has just ended in every timezone: daily at {c.daily_report_time} on {', '.join(_fire_days(c))}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
+            else:
+                lines.append(f"  daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
+            zones = sorted({p.timezone for p in c.people if p.timezone and p.timezone != c.timezone})
+            if zones:
+                lines.append(f"  people also work in: {', '.join(zones)}")
         return lines

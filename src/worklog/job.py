@@ -12,7 +12,7 @@ Two rules specific to this agent:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -129,7 +129,7 @@ def run_daily_report(
     if not is_working_day(day, config):
         return JobResult(config.project_id, day.isoformat(), SKIPPED_NON_WORKING_DAY, "not a working day for this project")
     try:
-        result = read_source(source, config.project_id, day, day)
+        result = read_source(source, config.project_id, day - timedelta(days=1), day + timedelta(days=1))
     except SourceError as exc:
         return JobResult(config.project_id, day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
     entries = dedupe(result.entries)
@@ -165,7 +165,7 @@ def run_weekly_report(
     store = store or ProposalStore(db_path)
     first_day = week_start_for(last_day)
     try:
-        result = read_source(source, config.project_id, first_day, last_day)
+        result = read_source(source, config.project_id, first_day - timedelta(days=1), last_day + timedelta(days=1))
     except SourceError as exc:
         return JobResult(config.project_id, first_day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
     entries = dedupe(result.entries)

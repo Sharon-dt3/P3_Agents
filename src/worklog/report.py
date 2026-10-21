@@ -22,6 +22,7 @@ from worklog.models import (
     SHORT,
     DayBreakdown,
     PersonDay,
+    PersonWeek,
     SourceProblem,
     WeekBreakdown,
     WorkEntry,
@@ -81,6 +82,10 @@ def _derived_part(person: PersonDay) -> str:
     return f" ({fmt(person.derived_minutes)} derived)" if person.derived_minutes else ""
 
 
+def _name(person: PersonDay | PersonWeek) -> str:
+    return f"{person.display_name} ({person.timezone})" if person.timezone else person.display_name
+
+
 def _unmatched_lines(entries: tuple[WorkEntry, ...]) -> list[str]:
     lines = [f"## Records that match nobody on the project ({len(entries)})"]
     if not entries:
@@ -101,8 +106,13 @@ def _problem_lines(problems: Sequence[SourceProblem]) -> list[str]:
     return lines
 
 
-def _header(title: str, problems: Sequence[SourceProblem]) -> list[str]:
-    lines = [f"**{title}**", "", NOTE]  # bold, not "# ": Teams shows a single-hash heading as plain text with the hash in front
+TIMEZONE_NOTE = "Each person's day is counted in their own timezone, shown next to their name."
+
+
+def _header(title: str, problems: Sequence[SourceProblem], zones: bool = False) -> list[str]:
+    lines = [f"**{title}**", "", NOTE]
+    if zones:
+        lines += ["", TIMEZONE_NOTE]  # bold, not "# ": Teams shows a single-hash heading as plain text with the hash in front
     if problems:
         lines += ["", f"**Incomplete:** {len(problems)} record(s) could not be read and are not counted. See the end of this report."]
     return [*lines, ""]
@@ -113,14 +123,14 @@ def _footer_notes(entries: list[WorkEntry]) -> list[str]:
 
 
 def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
-    lines = _header(f"{config.display_name}: time recorded on {_day_label(breakdown.day)}", problems)
+    lines = _header(f"{config.display_name}: time recorded on {_day_label(breakdown.day)}", problems, any(p.timezone for p in breakdown.people))
 
     full = breakdown.with_status(FULL)
     lines.append(f"## Recorded a full day ({len(full)})")
     if not full:
         lines.append("- none")
     for p in full:
-        lines.append(f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)}{_derived_part(p)}")
+        lines.append(f"- **{_name(p)}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)}{_derived_part(p)}")
         lines.extend(_person_lines(config, p))
 
     short = breakdown.with_status(SHORT)
@@ -129,13 +139,13 @@ def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Seque
         lines.append("- none")
     for p in short:
         lines.append(
-            f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)} ({fmt(p.shortfall_minutes)} short){_derived_part(p)}"
+            f"- **{_name(p)}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)} ({fmt(p.shortfall_minutes)} short){_derived_part(p)}"
         )
         lines.extend(_person_lines(config, p))
 
     none = breakdown.with_status(NONE)
     lines += ["", f"## Recorded nothing ({len(none)})"]
-    lines += [f"- {p.display_name}" for p in none] or ["- none"]
+    lines += [f"- {_name(p)}" for p in none] or ["- none"]
 
     away = breakdown.with_status(NOT_EXPECTED)
     lines += ["", f"## Not expected to record ({len(away)})"]
@@ -143,7 +153,7 @@ def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Seque
         lines.append("- none")
     for p in away:
         tail = f", and recorded {fmt(p.recorded_minutes)} anyway" if p.recorded_minutes else ""
-        lines.append(f"- {p.display_name}: {p.not_expected_reason}{tail}")
+        lines.append(f"- {_name(p)}: {p.not_expected_reason}{tail}")
         if p.recorded_minutes:
             lines.extend(_person_lines(config, p))
 
@@ -167,17 +177,17 @@ def _day_cell(person: PersonDay) -> str:
 
 def render_weekly(config: ProjectConfig, week: WeekBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
     span = f"{_day_label(week.first_day)} to {_day_label(week.last_day)}"
-    lines = _header(f"{config.display_name}: time recorded, {span}", problems)
+    lines = _header(f"{config.display_name}: time recorded, {span}", problems, any(p.timezone for p in week.people))
     lines.append("## Each person against the expected days")
     for person in week.people:
         expected = person.expected_minutes
         if expected == 0 and person.recorded_minutes == 0:
-            lines.append(f"- **{person.display_name}**: nothing expected this week")
+            lines.append(f"- **{_name(person)}**: nothing expected this week")
             continue
         gap = f", {fmt(person.shortfall_minutes)} short" if person.shortfall_minutes else ""
         derived = sum(d.derived_minutes for d in person.days)
         derived_part = f" ({fmt(derived)} derived)" if derived else ""
-        lines.append(f"- **{person.display_name}**: {fmt(person.recorded_minutes)} recorded of {fmt(expected)} expected{gap}{derived_part}")
+        lines.append(f"- **{_name(person)}**: {fmt(person.recorded_minutes)} recorded of {fmt(expected)} expected{gap}{derived_part}")
         lines.append("  - " + " · ".join(_day_cell(d) for d in person.days))
         for description, minutes in person.task_minutes[:TASKS_PER_PERSON_IN_WEEK]:
             lines.append(f"  - {fmt(minutes)} · {_clip(description)}")
@@ -187,7 +197,7 @@ def render_weekly(config: ProjectConfig, week: WeekBreakdown, problems: Sequence
 
     nothing = [p for p in week.people if p.recorded_minutes == 0 and p.expected_minutes > 0]
     lines += ["", f"## Recorded nothing all week ({len(nothing)})"]
-    lines += [f"- {p.display_name}" for p in nothing] or ["- none"]
+    lines += [f"- {_name(p)}" for p in nothing] or ["- none"]
 
     shown = [e for d in week.days for p in d.people for e in p.entries]
     late = sorted((e for e in shown if is_late(config, e)), key=lambda e: (e.work_date, e.source, e.entry_id))

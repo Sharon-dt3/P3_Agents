@@ -204,6 +204,7 @@ class JiraSource:
                     project_key=project_key,
                     identity_display=author.get("displayName"),
                     recorded_at=updated,
+                    started_at=started,
                 )
             )
         entries.sort(key=lambda e: (e.work_date, e.entry_id))

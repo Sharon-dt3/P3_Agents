@@ -32,9 +32,9 @@ def project_data(**overrides) -> dict:
     return data
 
 
-def make_entry(identity="acc-ann", day=MON, minutes=480, *, source="jira", entry_id=None, description="PROJ-1 Work", ref=None) -> WorkEntry:
+def make_entry(identity="acc-ann", day=MON, minutes=480, *, source="jira", entry_id=None, description="PROJ-1 Work", ref=None, started_at=None) -> WorkEntry:
     eid = entry_id or f"{source}-{identity}-{day.isoformat()}-{minutes}-{zlib.crc32(description.encode()):08x}"
-    return WorkEntry(eid, source, identity, day, minutes, description, ref or f"https://example.invalid/{eid}")
+    return WorkEntry(eid, source, identity, day, minutes, description, ref or f"https://example.invalid/{eid}", started_at=started_at)
 
 
 class RecordingPublisher:
