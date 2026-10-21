@@ -147,3 +147,30 @@ def test_the_publisher_defaults_to_shadow_and_teams_must_be_asked_for(tmp_path):
     base_with_one_project(tmp_path)
     _, text = run(tmp_path)
     assert "Publisher: shadow" in text
+
+
+def test_only_limits_the_worker_to_the_named_projects(tmp_path):
+    base_with_one_project(tmp_path)
+    entries_file(tmp_path, "entries2.json", project="q")
+    project_file(tmp_path, "q.yaml", project_id="q", sources=["mock"], mock={"entries": "entries2.json"})
+    code, text = run(tmp_path, "--check", "--only", "q")
+    assert code == 0
+    assert "q (Asia/Colombo): sources ready" in text
+    assert "p (Asia/Colombo)" not in text
+    code, text = run(tmp_path, "--check", "--only", "p", "--only", "q")
+    assert "p (Asia/Colombo)" in text and "q (Asia/Colombo)" in text
+
+
+def test_only_with_an_unknown_project_names_the_choices_and_runs_nothing(tmp_path):
+    base_with_one_project(tmp_path)
+    code, text = run(tmp_path, "--only", "nope")
+    assert code == 2 and "No project 'nope'; the projects are p." in text
+    assert "Worker running" not in text
+
+
+def test_a_project_left_out_by_only_gets_no_scheduled_jobs(tmp_path):
+    base_with_one_project(tmp_path)
+    entries_file(tmp_path, "entries2.json", project="q")
+    project_file(tmp_path, "q.yaml", project_id="q", sources=["mock"], mock={"entries": "entries2.json"})
+    _, text = run(tmp_path, "--only", "q")
+    assert "q (Asia/Colombo)" in text and "p (Asia/Colombo)" not in text

@@ -36,6 +36,7 @@ from worklog.wiring import load_projects, try_build_sources
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the work-record report worker for every project in a folder.")
     parser.add_argument("--projects-dir", default="config/projects", help="the folder of project files")
+    parser.add_argument("--only", action="append", default=None, metavar="PROJECT_ID", help="run only this project (repeat for several); the others in the folder are left alone")
     parser.add_argument("--db", default="data/worklog.db", help="the database for proposals and the run ledger")
     parser.add_argument("--publisher", choices=[SHADOW, TEAMS], default=SHADOW, help="shadow writes to a file; teams uses P1's Teams publisher")
     parser.add_argument("--shadow-file", default="data/logs/worklog_shadow.log")
@@ -70,8 +71,17 @@ def main(
         print_fn("No usable project files, so there is nothing to run.")
         return 2
 
+    projects = loaded.projects
+    if args.only:
+        known = {c.project_id for c in projects}
+        unknown = [p for p in args.only if p not in known]
+        if unknown:
+            print_fn(f"No project {', '.join(map(repr, unknown))}; the projects are {', '.join(sorted(known)) or 'none'}.")
+            return 2
+        projects = [c for c in projects if c.project_id in set(args.only)]
+
     runtimes = []
-    for config in loaded.projects:
+    for config in projects:
         source, problem = try_build_sources(config, secrets, base_dir=base)
         runtimes.append(ProjectRuntime(config, source, problem))
 
