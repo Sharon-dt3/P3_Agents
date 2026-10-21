@@ -81,6 +81,21 @@ rule-breaking mutations were all caught by a test.
 | WLK-07 | Preview script (prints only) and a fictional sample project | `scripts/run_worklog_report.py`, `config/projects/sample-project.yaml`, `seed/worklog/` | Done |
 | WLK-08 | Overview doc and tests | `docs/V2_WORKLOG_SUMMARY.md`, `tests/worklog/` | Done |
 
+### 3.1 Progress since milestone 1 (built without real access; each item says what it was proven against)
+
+| Id | Piece | State | Proven against |
+|---|---|---|---|
+| WLK-12 | Record extended: derived or logged, when recorded, task and project key, file version | Done | Tests |
+| WLK-15 | Shared HTTP client: retries, rate limits, no secrets or query strings in errors or logs | Done | Tests, including a found-and-fixed leak of query strings by the httpx logger |
+| WLK-19 | Excel template reader: per-customer layout, decimal or hh:mm hours, merged names, total rows, unreadable rows reported | Done | Workbooks generated in several layouts. **Not yet a real DT3 timesheet** |
+| WLK-22 (part) | Report marks derived hours, flags entries added after the daily report, lists unreadable records and says it is incomplete | Done | Tests |
+| WLK-16 | Jira connector | Built | A simulated Jira built from the documented shapes. **Not yet a real instance.** `scripts/worklog_check_jira.py` confirms the assumptions listed at the top of `sources/jira.py` |
+| WLK-30 (part) | Secret provider reading the environment | Done | Tests. The AWS Secrets Manager provider is still to build |
+
+Every rule above was also checked by deliberately breaking it and confirming a test fails (53 such checks so far; one gap, the Jira
+lookback, was found this way and fixed). A simulated source proves the logic. It cannot prove the real system behaves as documented,
+which is why access (WLK-10) and real samples (WLK-11) are still the gate.
+
 Rules already enforced in code and pinned by tests: same record read twice counts once; the same entry id in two sources is two
 records; identity matching ignores case and extra spaces and is per source; extra time on one day never covers another day;
 leave and non-working days expect nothing but still show what was recorded; a one-off holiday is honoured; a per-person expected
