@@ -300,3 +300,21 @@ def test_the_mock_source_reads_the_exact_moment(tmp_path):
 def test_an_exact_moment_without_a_timezone_is_refused():
     with pytest.raises(ValueError, match="started_at needs a timezone"):
         make_entry(started_at=datetime(2026, 10, 12, 15, 0))  # noqa: DTZ001 -- naive on purpose: it must be refused
+
+
+def test_the_next_day_check_covers_the_southern_hemisphere_where_summer_time_is_in_january():
+    # Santiago is UTC-3 in January and UTC-4 in July, so it is the July day end that matters: 04:00 UTC the next day, which is 09:30 in Colombo
+    people = [person("p", "P", "acc-p", "America/Santiago")]
+    ok = parse_project_config(project_data(people=people, schedule={"report_for": "previous_day", "daily_report_time": "09:30"}))
+    assert ok.report_for == "previous_day"
+    with pytest.raises(ConfigError, match="daily_report_time to 09:30 or later"):
+        parse_project_config(project_data(people=people, schedule={"report_for": "previous_day", "daily_report_time": "09:00"}))
+
+
+def test_the_weekly_report_names_a_timezone_only_for_people_who_are_not_on_the_projects_clock():
+    from worklog.hours import breakdown_for_week
+
+    text = render_weekly(team(), breakdown_for_week(team(), [], date(2026, 10, 16)))
+    assert "- **Sri**:" in text
+    assert "Sri (" not in text and "(Asia/Colombo)" not in text
+    assert "- **Indra (Asia/Kolkata)**:" in text
