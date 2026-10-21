@@ -88,7 +88,7 @@ class AzureDevOpsSource:
         self._client = client
         self._s = settings
         self._zone = ZoneInfo(settings.timezone)
-        self._project_path = f"/{quote(settings.project)}/_apis"
+        self._project_path = f"/{quote(settings.project, safe='')}/_apis"
 
     def fetch(self, project_id: str, first_day: date, last_day: date) -> list[WorkEntry]:
         return self.read(project_id, first_day, last_day).entries
@@ -232,7 +232,7 @@ class AzureDevOpsSource:
                         work_date=work_date,
                         minutes=round(delta * 60),
                         description=f"{item_type} {item_id} {title}".strip(),
-                        ref=f"{org}/{quote(self._s.project)}/_workitems/edit/{item_id}",
+                        ref=f"{org}/{quote(self._s.project, safe='')}/_workitems/edit/{item_id}",
                         kind=DERIVED,
                         task_key=str(item_id),
                         project_key=self._s.project,

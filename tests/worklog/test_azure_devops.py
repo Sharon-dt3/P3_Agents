@@ -340,3 +340,15 @@ def test_a_correction_makes_the_report_incomplete():
     text = render_daily(config, breakdown_for_day(config, result.entries, MON), result.problems)
     assert "**Incomplete:** 1 record(s) could not be read" in text
     assert "reduced by 2h" in text
+
+
+def test_a_project_name_with_characters_that_would_break_an_address_is_escaped():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, json={"workItems": []})
+
+    settings = AzureDevOpsSettings(organization_url=ORG, project="R&D #1/Ops?", timezone="UTC")
+    source(handler, settings).read("p", MON, MON)
+    assert seen[0].startswith("/dt3/R%26D%20%231%2FOps%3F/_apis/wit/wiql")
