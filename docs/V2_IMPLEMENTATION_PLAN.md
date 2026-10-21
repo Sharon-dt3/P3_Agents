@@ -53,7 +53,7 @@ V2 is finished for a project when all of these are true:
 These come from P1, P2 and the other team's review, and are not negotiable without the lead's agreement.
 
 1. **Recorded, not worked.** The report says so at the top.
-2. **Facts come from code.** Hours are sums over records. No model writes any figure. A model-written summary, if ever added, is a separate, optional, grounded step (section 9).
+2. **Facts come from code.** Hours are sums over records. No model writes any figure. A model-written summary, if ever added, is a separate, optional, grounded step (section 8.6).
 3. **Every line points to its record.** A link or an id that opens the original entry.
 4. **A person approves every report.** The report names individuals, so auto-approval is off unless the lead turns it on for a project.
 5. **A failed read is a failure.** It is never turned into "nobody recorded time".
