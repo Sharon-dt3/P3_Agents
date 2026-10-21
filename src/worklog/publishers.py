@@ -7,9 +7,12 @@ same TEAMS_PUBLISHER_MODE setting and flow address P1 uses.
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from worklog.audit import scrub
 
 SHADOW = "shadow"
 TEAMS = "teams"
@@ -29,11 +32,34 @@ class ShadowPublisher:
         return "shadow"
 
 
+class PublishFailedError(Exception):
+    """A post failed. The message names the kind of failure and carries no web address, because the real publisher's own errors include the flow's secret address."""
+
+
+class ScrubbedPublisher:
+    """Wraps a real publisher so that nothing it raises can carry a secret into the write log, the audit trail or a log line."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def post_channel_message(self, channel_id: str, content: str) -> object:
+        try:
+            return self._inner.post_channel_message(channel_id, content)
+        except Exception as exc:  # noqa: BLE001 -- whatever the publisher raised is replaced by a clean error; the original is deliberately not chained
+            raise PublishFailedError(scrub(f"{type(exc).__name__}: {exc}")) from None
+
+
 def build_publisher(kind: str, *, shadow_path: str | Path) -> Any:
     if kind == SHADOW:
         return ShadowPublisher(shadow_path)
     if kind == TEAMS:
+        mode = os.environ.get("TEAMS_PUBLISHER_MODE", "mock")
+        if mode != "power_automate":
+            raise ValueError(
+                f"Teams posting needs TEAMS_PUBLISHER_MODE=power_automate (it is {mode!r}), so nothing would actually be posted. "
+                "Set it in .env, together with POWER_AUTOMATE_FLOW_URL."
+            )
         from p1.adapters.factory import get_teams_publisher
 
-        return get_teams_publisher()
+        return ScrubbedPublisher(get_teams_publisher())
     raise ValueError(f"publisher must be {SHADOW} or {TEAMS}, got {kind!r}")

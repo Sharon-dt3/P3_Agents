@@ -76,7 +76,11 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
 
         allowed = approval.allowed_approvers_for(base / args.projects_dir, project_id)
         if args.command == "approve":
-            publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+            try:
+                publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+            except (RuntimeError, ValueError) as exc:
+                print_fn(f"could not set up the publisher: {exc}")
+                return 2
             result = approval.approve_and_send(proposal.id, approver_id=approver, publisher=publisher, db_path=db_path, allowed_approvers=allowed)
         else:
             result = approval.reject(proposal.id, approver_id=approver, db_path=db_path, reason=args.reason, allowed_approvers=allowed)

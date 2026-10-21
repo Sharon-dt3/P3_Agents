@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 
 import httpx
@@ -7,6 +8,7 @@ import pytest
 
 from worklog.http import HttpClient, HttpError
 from worklog.secrets import EnvSecretProvider, MissingSecretError
+from worklog.testing import project_data
 
 
 def client(handler, **kw):
@@ -118,3 +120,82 @@ def test_the_env_provider_names_the_missing_secret_and_never_a_value():
         provider.get("EMPTY")
     with pytest.raises(MissingSecretError, match="NOPE is not set"):
         provider.get("NOPE")
+
+
+# ---- publishers: nothing secret may leave a failed post
+
+def test_a_failing_real_publisher_is_wrapped_so_its_flow_address_never_escapes():
+    from worklog.publishers import PublishFailedError, ScrubbedPublisher
+
+    class Leaky:
+        def post_channel_message(self, channel_id, content):
+            raise ConnectionError("could not reach the flow at 'https://prod.example.invalid/flow/invoke?sig=SECRETSIGNATURE' (timed out)")
+
+    with pytest.raises(PublishFailedError) as caught:
+        ScrubbedPublisher(Leaky()).post_channel_message("c", "text")
+    message = str(caught.value)
+    assert "SECRETSIGNATURE" not in message and "prod.example.invalid" not in message
+    assert message.startswith("ConnectionError: could not reach the flow at <address removed>")
+    assert caught.value.__suppress_context__ is True  # the original, with its address, is not chained into tracebacks
+
+
+def test_a_good_post_passes_straight_through():
+    from worklog.publishers import ScrubbedPublisher
+
+    class Fine:
+        def post_channel_message(self, channel_id, content):
+            return {"ok": True, "to": channel_id}
+
+    assert ScrubbedPublisher(Fine()).post_channel_message("c", "t") == {"ok": True, "to": "c"}
+
+
+def test_teams_mode_refuses_to_start_unless_the_publisher_is_power_automate(monkeypatch, tmp_path):
+    from worklog.publishers import TEAMS, build_publisher
+
+    monkeypatch.delenv("TEAMS_PUBLISHER_MODE", raising=False)
+    with pytest.raises(ValueError, match="needs TEAMS_PUBLISHER_MODE=power_automate"):
+        build_publisher(TEAMS, shadow_path=tmp_path / "s.log")
+    monkeypatch.setenv("TEAMS_PUBLISHER_MODE", "mock")
+    with pytest.raises(ValueError, match="'mock'"):
+        build_publisher(TEAMS, shadow_path=tmp_path / "s.log")
+
+
+def test_teams_mode_with_power_automate_builds_a_wrapped_publisher(monkeypatch, tmp_path):
+    from worklog.publishers import TEAMS, ScrubbedPublisher, build_publisher
+
+    monkeypatch.setenv("TEAMS_PUBLISHER_MODE", "power_automate")
+    monkeypatch.setenv("POWER_AUTOMATE_FLOW_URL", "https://flow.example.invalid/invoke?sig=SECRET")
+    assert isinstance(build_publisher(TEAMS, shadow_path=tmp_path / "s.log"), ScrubbedPublisher)
+
+
+def test_a_failed_post_never_puts_the_address_in_the_write_log_or_the_audit_trail(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from p1.storage.db import init_db
+    from worklog import approval, job
+    from worklog.audit import read_audit
+    from worklog.config import parse_project_config
+    from worklog.publishers import ScrubbedPublisher
+    from worklog.testing import MON, make_entry
+
+    class Leaky:
+        def post_channel_message(self, channel_id, content):
+            raise ConnectionError("down at https://prod.example.invalid/flow?sig=SECRETSIGNATURE")
+
+    class Src:
+        name = "mock"
+
+        def fetch(self, *_):
+            return [make_entry()]
+
+    db = str(tmp_path / "w.db")
+    init_db(db)
+    config = parse_project_config(project_data())
+    pid = job.run_daily_report(config, Src(), MON, publisher=Leaky(), db_path=db).proposal_id
+    result = approval.approve_and_send(pid, approver_id="a", publisher=ScrubbedPublisher(Leaky()), db_path=db)
+    assert result.outcome == approval.SEND_FAILED
+    with closing(sqlite3.connect(db)) as conn:
+        stored = " ".join(row[0] for row in conn.execute("SELECT payload FROM write_log"))
+    everything = stored + json.dumps(read_audit(db, pid)) + result.detail
+    assert "SECRETSIGNATURE" not in everything and "prod.example.invalid" not in everything

@@ -84,7 +84,11 @@ def main(
     db_path = base / args.db
     db_path.parent.mkdir(parents=True, exist_ok=True)
     init_db(db_path)
-    publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+    try:
+        publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+    except (RuntimeError, ValueError) as exc:
+        print_fn(f"could not set up the publisher: {exc}")
+        return 2
     ledger = RunLedger(db_path, now=now_fn())
     worker = Worker(runtimes, publisher=publisher, db_path=db_path, ledger=ledger, catch_up_hours=args.catch_up_hours, now_fn=now_fn)
 

@@ -1,0 +1,248 @@
+{
+  "project_id": "v2-teams-test",
+  "entries": [
+    {
+      "entry_id": "1001",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-12",
+      "minutes": 240,
+      "description": "PROJ-101 Fix login timeout",
+      "ref": "https://example.invalid/jira/1001"
+    },
+    {
+      "entry_id": "1001",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-12",
+      "minutes": 240,
+      "description": "PROJ-101 Fix login timeout",
+      "ref": "https://example.invalid/jira/1001"
+    },
+    {
+      "entry_id": "1002",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-12",
+      "minutes": 240,
+      "description": "PROJ-104 Review the export job pull request",
+      "ref": "https://example.invalid/jira/1002"
+    },
+    {
+      "entry_id": "1003",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-12",
+      "minutes": 210,
+      "description": "PROJ-101 Fix login timeout",
+      "ref": "https://example.invalid/jira/1003"
+    },
+    {
+      "entry_id": "1004",
+      "source": "azure_devops",
+      "identity": "kasun.f@example.invalid",
+      "work_date": "2026-10-12",
+      "minutes": 120,
+      "description": "Task 2210 Update the build pipeline",
+      "ref": "https://example.invalid/azure_devops/1004"
+    },
+    {
+      "entry_id": "1005",
+      "source": "excel",
+      "identity": "Sanduni Weerasinghe",
+      "work_date": "2026-10-12",
+      "minutes": 480,
+      "description": "Customer X: UAT support",
+      "ref": "Customer-X-timesheet.xlsx row 14"
+    },
+    {
+      "entry_id": "1006",
+      "source": "jira",
+      "identity": "acc-ruwan",
+      "work_date": "2026-10-12",
+      "minutes": 480,
+      "description": "PROJ-110 Database index review",
+      "ref": "https://example.invalid/jira/1006"
+    },
+    {
+      "entry_id": "1007",
+      "source": "jira",
+      "identity": "acc-unknown",
+      "work_date": "2026-10-12",
+      "minutes": 120,
+      "description": "PROJ-120 Spike on caching",
+      "ref": "https://example.invalid/jira/1007"
+    },
+    {
+      "entry_id": "1008",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-13",
+      "minutes": 480,
+      "description": "PROJ-104 Review the export job pull request",
+      "ref": "https://example.invalid/jira/1008"
+    },
+    {
+      "entry_id": "1009",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-13",
+      "minutes": 480,
+      "description": "PROJ-105 Export job null handling",
+      "ref": "https://example.invalid/jira/1009"
+    },
+    {
+      "entry_id": "1010",
+      "source": "jira",
+      "identity": "acc-dilini",
+      "work_date": "2026-10-13",
+      "minutes": 360,
+      "description": "PROJ-107 Report layout fixes",
+      "ref": "https://example.invalid/jira/1010"
+    },
+    {
+      "entry_id": "1011",
+      "source": "excel",
+      "identity": "Sanduni Weerasinghe",
+      "work_date": "2026-10-13",
+      "minutes": 480,
+      "description": "Customer X: UAT support",
+      "ref": "Customer-X-timesheet.xlsx row 15"
+    },
+    {
+      "entry_id": "1012",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-14",
+      "minutes": 420,
+      "description": "PROJ-105 Export job null handling",
+      "ref": "https://example.invalid/jira/1012"
+    },
+    {
+      "entry_id": "1013",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-14",
+      "minutes": 480,
+      "description": "PROJ-105 Export job null handling",
+      "ref": "https://example.invalid/jira/1013"
+    },
+    {
+      "entry_id": "1014",
+      "source": "jira",
+      "identity": "acc-ruwan",
+      "work_date": "2026-10-14",
+      "minutes": 480,
+      "description": "PROJ-110 Database index review",
+      "ref": "https://example.invalid/jira/1014"
+    },
+    {
+      "entry_id": "1015",
+      "source": "excel",
+      "identity": "Sanduni Weerasinghe",
+      "work_date": "2026-10-14",
+      "minutes": 480,
+      "description": "Customer X: UAT support",
+      "ref": "Customer-X-timesheet.xlsx row 16"
+    },
+    {
+      "entry_id": "1016",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-15",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1016"
+    },
+    {
+      "entry_id": "1017",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-15",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1017"
+    },
+    {
+      "entry_id": "1018",
+      "source": "jira",
+      "identity": "acc-ruwan",
+      "work_date": "2026-10-15",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1018"
+    },
+    {
+      "entry_id": "1019",
+      "source": "jira",
+      "identity": "acc-dilini",
+      "work_date": "2026-10-15",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1019"
+    },
+    {
+      "entry_id": "1020",
+      "source": "excel",
+      "identity": "Sanduni Weerasinghe",
+      "work_date": "2026-10-15",
+      "minutes": 240,
+      "description": "Customer X: UAT support",
+      "ref": "Customer-X-timesheet.xlsx row 17"
+    },
+    {
+      "entry_id": "1021",
+      "source": "jira",
+      "identity": "acc-nimal",
+      "work_date": "2026-10-16",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1021"
+    },
+    {
+      "entry_id": "1022",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-16",
+      "minutes": 360,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1022"
+    },
+    {
+      "entry_id": "1023",
+      "source": "jira",
+      "identity": "acc-ruwan",
+      "work_date": "2026-10-16",
+      "minutes": 480,
+      "description": "PROJ-112 Release checklist",
+      "ref": "https://example.invalid/jira/1023"
+    },
+    {
+      "entry_id": "1024",
+      "source": "jira",
+      "identity": "acc-dilini",
+      "work_date": "2026-10-16",
+      "minutes": 480,
+      "description": "PROJ-107 Report layout fixes",
+      "ref": "https://example.invalid/jira/1024"
+    },
+    {
+      "entry_id": "1025",
+      "source": "excel",
+      "identity": "Sanduni Weerasinghe",
+      "work_date": "2026-10-16",
+      "minutes": 480,
+      "description": "Customer X: UAT support",
+      "ref": "Customer-X-timesheet.xlsx row 18"
+    },
+    {
+      "entry_id": "1026",
+      "source": "jira",
+      "identity": "acc-kasun",
+      "work_date": "2026-10-17",
+      "minutes": 120,
+      "description": "PROJ-113 Hotfix for the export job",
+      "ref": "https://example.invalid/jira/1026"
+    }
+  ]
+}

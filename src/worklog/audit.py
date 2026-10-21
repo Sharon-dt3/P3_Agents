@@ -13,7 +13,7 @@ from typing import Any
 
 from spine.storage.db import get_connection
 
-_URL = re.compile(r"https?://\S+")
+_URL = re.compile(r"""['"]?https?://[^\s'"]+['"]?""")
 DETAIL_LIMIT = 300
 
 
