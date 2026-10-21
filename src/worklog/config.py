@@ -1,7 +1,7 @@
 """Per-project configuration: who is on the project, what a full day is, when reports run, where they are posted.
 
 A project's identities are the part nobody can guess: the same person is a Jira account id, an Azure DevOps name and a name
-in a customer timesheet. They are listed by hand here, and a loading error names exactly what is wrong.
+in an employee timesheet. They are listed by hand here, and a loading error names exactly what is wrong.
 """
 
 from __future__ import annotations

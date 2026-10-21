@@ -22,8 +22,8 @@ mock:
 #   area_path: Your Project\\Team A     # optional
 # excel:
 #   files:
-#     - path: timesheets/customer-x.xlsx
-#       template: config/timesheets/example-customer.yaml
+#     - path: timesheets/team-timesheet.xlsx
+#       template: config/timesheets/example-timesheet.yaml
 
 schedule:
   daily_report_time: "17:30"

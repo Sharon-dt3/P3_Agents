@@ -14,7 +14,7 @@ inputs are:
 
 1. **Jira**: the effort an engineer logs against an issue (worklogs).
 2. **Azure DevOps**: who did what, for how long, on which day.
-3. **Excel timesheets** that DT3 keeps for customer projects: hours worked, dates, and the work done.
+3. **Excel timesheets** that DT3 people fill in: each person's hours, dates, and the work they did.
 
 Once deployed to a project, the agent scans **every day and at the end of the week** and says:
 
@@ -87,7 +87,7 @@ rule-breaking mutations were all caught by a test.
 |---|---|---|---|
 | WLK-12 | Record extended: derived or logged, when recorded, task and project key, file version | Done | Tests |
 | WLK-15 | Shared HTTP client: retries, rate limits, no secrets or query strings in errors or logs | Done | Tests, including a found-and-fixed leak of query strings by the httpx logger |
-| WLK-19 | Excel template reader: per-customer layout, decimal or hh:mm hours, merged names, total rows, unreadable rows reported | Done | Workbooks generated in several layouts. **Not yet a real DT3 timesheet** |
+| WLK-19 | Excel template reader: per-layout template, decimal or hh:mm hours, merged names, total rows, unreadable rows reported | Done | Workbooks generated in several layouts. **Not yet a real DT3 timesheet** |
 | WLK-22 (part) | Report marks derived hours, flags entries added after the daily report, lists unreadable records and says it is incomplete | Done | Tests |
 | WLK-16 | Jira connector | Built | A simulated Jira built from the documented shapes. **Not yet a real instance.** `scripts/worklog_check_jira.py` confirms the assumptions listed at the top of `sources/jira.py` |
 | WLK-30 (part) | Secret provider reading the environment | Done | Tests. The AWS Secrets Manager provider is still to build |
@@ -148,7 +148,7 @@ src/worklog/
     sharepoint.py        file discovery and download through Graph
   runner.py              the generic worker
 config/projects/*.yaml   one file per project
-config/timesheets/*.yaml one file per customer timesheet layout
+config/timesheets/*.yaml one file per timesheet layout
 schema/worklog_outcome.v1.schema.json   (optional, WLK-23)
 tests/worklog/  tests/worklog/fixtures/ (recorded, sanitised API responses and sample timesheets)
 ```
@@ -210,12 +210,12 @@ not be fetched or the search result was thin. Each is a task input, not a fact t
 * **Not the Graph workbook "range" API:** `usedRange` supports **delegated permissions only**, so a background service cannot use it.
 * **Parsing:** read the downloaded bytes with `openpyxl` (`.xlsx` and `.xlsm` only; legacy `.xls` needs another library).
   `data_only=True` returns cached formula results, which exist only if Excel saved the file after calculating.
-* **The real risk is layout.** Each customer's file may differ in sheet names, header rows, columns, date formats, units (decimal
-  hours or hh:mm), merged cells and total rows. This is solved by a per-customer template, not by guessing.
+* **The real risk is layout.** Timesheet files may differ in sheet names, header rows, columns, date formats, units (decimal
+  hours or hh:mm), merged cells and total rows. This is solved by a per-layout template, not by guessing.
 
 ### 6.4 What the research does not settle
 
-Whether DT3 uses Jira Cloud or Data Center; whether Tempo or 7pace are installed; how many customer timesheet layouts exist and
+Whether DT3 uses Jira Cloud or Data Center; whether Tempo or 7pace are installed; how many timesheet layouts exist and
 where they live; the exact auth and permission names for Jira. These are the decisions in section 10.
 
 ---
@@ -256,7 +256,7 @@ People often log time after the day ends. Recommended: the daily report for a da
 appear there, and **flags** any entry recorded after its day's report. Optionally a next-morning pass. Decision D8.
 
 ### 8.4 Counting when the same work is recorded twice, or on two projects
-* **Same hours in two sources** (a person logs in Jira and also in the customer timesheet): `counting: sum` (default, matches today)
+* **Same hours in two sources** (a person logs in Jira and also in the Excel timesheet): `counting: sum` (default, matches today)
   or `counting: primary_source` where one source per person is authoritative and the others are shown as supporting evidence.
   Recommend asking the lead, because summing would double-count.
 * **A person on two projects:** the report for a project judges a person against their **allocation on that project**, not a full 8h.
@@ -288,7 +288,7 @@ Size: S (a day or less), M (a few days), L (about a week or more). Sizes are rou
 |---|---|---|---|---|
 | WLK-09 | Get answers to D1 to D12 from the lead | A signed-off decisions table (section 10) | none | S |
 | WLK-10 | Get read-only access: a Jira service account and token, an Azure DevOps PAT or service principal, a Graph app registration with access to the timesheet site; store the secrets in the secret store | Working credentials, a note of the exact permissions granted | WLK-09 | M (waiting on admins) |
-| WLK-11 | Collect samples: a Jira project with worklogs, Azure DevOps work items with Completed Work (and 7pace data if used), and 3 or more real timesheets with names removed | A fixtures folder and a note of each customer's layout | WLK-09 | M |
+| WLK-11 | Collect samples: a Jira project with worklogs, Azure DevOps work items with Completed Work (and 7pace data if used), and 3 or more real timesheets with names removed | A fixtures folder and a note of each timesheet layout | WLK-09 | M |
 
 ### Phase B: model, identity, calendar
 
@@ -306,7 +306,7 @@ Size: S (a day or less), M (a few days), L (about a week or more). Sizes are rou
 | WLK-16 | **Jira connector.** Fetch worklogs updated since a lookback, list their details in batches of 1000, handle deleted ids, look up issue key, summary and project, filter to the project's keys, convert `started` to the project's time zone for `work_date`, parse comment ADF, page everything. Entry id = worklog id; link = the issue URL with the worklog focus | Totals equal a manual count of a real Jira project for a week; a worklog the account cannot see is reported, not ignored; a deleted worklog disappears; time zone edge near midnight is tested | WLK-10, 11, 15 | L |
 | WLK-17 | **Tempo variant** (only if D2 says Tempo): read authors and dates from the Tempo API instead | Authors are real people, not "Tempo Timesheets"; counts match | WLK-16 | M |
 | WLK-18 | **Azure DevOps connector**, by method chosen in D3. **7pace:** read the Reporting API (seconds to minutes, per user and date). **Derived:** read revisions or Analytics, compute day-over-day Completed Work change, attribute to the editor and day, mark `kind=derived`, clamp negative corrections, handle several edits in a day | A real item's hours match what the team says they logged; derived hours are labelled in the report; a correction does not produce negative time | WLK-10, 11, 15 | L |
-| WLK-19 | **Excel template mapper and parser.** A per-customer template (sheet, header row, which columns hold date, person, hours, description, date format, hours format, rows to ignore). Use `openpyxl` read-only with cached values. Entry id = file, sheet and row. Row validation: unreadable rows are collected, never dropped | Each real sample timesheet parses to the totals the sheet itself shows; a bad date is reported as an unreadable row; merged cells, blank rows and total rows are handled | WLK-11 | L |
+| WLK-19 | **Excel template mapper and parser.** A per-layout template (sheet, header row, which columns hold date, person, hours, description, date format, hours format, rows to ignore). Use `openpyxl` read-only with cached values. Entry id = file, sheet and row. Row validation: unreadable rows are collected, never dropped | Each real sample timesheet parses to the totals the sheet itself shows; a bad date is reported as an unreadable row; merged cells, blank rows and total rows are handled | WLK-11 | L |
 | WLK-20 | **SharePoint/OneDrive fetch** through Graph with an application token: find the configured files, download, record the file's version for the audit line, handle a file locked or moved | A moved file is a failure, not an empty timesheet; the report states the file version used | WLK-10, 19 | M |
 | WLK-21 | Build the composite source from a project's config; one failure fails the read (already) | Two sources, one failing: nothing posted and the failing source is named | WLK-16, 18, 20 | S |
 
@@ -364,7 +364,7 @@ assignee; each source failing alone; all sources failing; an empty project; a re
 | D1 | Jira Cloud or Data Center? | Ask. Plan assumes Cloud | Endpoints and auth in WLK-16 |
 | D2 | Does DT3 use Tempo Timesheets? | Ask | Whether WLK-17 is needed; whether authors are right |
 | D3 | Azure DevOps: a time extension (7pace or other), or only the Completed Work field? | Ask. If only the field, hours are derived and labelled | WLK-18 method and confidence |
-| D4 | Excel: how many customers, where do files live, what do they look like? Can we have 3 or more anonymised samples? | Per-customer template | WLK-19 and 20 |
+| D4 | Excel: how many timesheet layouts (one per person, per team, or one for everyone), where do the files live, what do they look like? Can we have 3 or more anonymised samples? | Per-layout template | WLK-19 and 20 |
 | D5 | Who sees the reports? | A manager or lead only, behind approval | Delivery, WLK-27 and 32 |
 | D6 | Where do leave and holidays come from? | A file the lead maintains, behind an interface | WLK-14 |
 | D7 | Same hours in two sources, and people on several projects? | Ask; default `sum` and per-project allocation | WLK-14 and report wording |

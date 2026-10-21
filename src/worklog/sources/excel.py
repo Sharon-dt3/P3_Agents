@@ -1,6 +1,6 @@
-"""Excel timesheets as a source. Reads .xlsx files through a per-customer template and turns each row into a WorkEntry.
+"""Excel timesheets as a source. Reads .xlsx files through a per-layout template and turns each row into a WorkEntry.
 
-Every customer's timesheet looks different, so nothing is guessed: a template (config/timesheets/*.yaml) says which sheets to read,
+Timesheet files do not all look the same (each person or team may keep their own layout), so nothing is guessed: a template (config/timesheets/*.yaml) says which sheets to read,
 which row holds the headers, which headers are the date, the person, the hours and the description, and how hours and dates are written.
 
 What happens to what is not understood, by size:

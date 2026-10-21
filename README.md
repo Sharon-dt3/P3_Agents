@@ -6,7 +6,7 @@ Reads allowlisted Microsoft Teams channels, tracks who has and hasn't posted an 
 
 ## V2: work-record summary (Jira, Azure DevOps, Excel timesheets)
 
-V2 does the same job as P1 (publish what people did) but reads recorded time instead of channel chat: Jira worklogs, Azure DevOps Completed Work, and DT3's Excel customer timesheets. It lives in `src/worklog/` and runs beside P1 without touching it.
+V2 does the same job as P1 (publish what people did) but reads recorded time instead of channel chat: Jira worklogs, Azure DevOps Completed Work, and the Excel timesheets people fill in. It lives in `src/worklog/` and runs beside P1 without touching it.
 
 * **What it says:** who recorded time and who did not, what each person recorded, and a breakdown against an 8-hour day (full, short, none). Reports say "recorded", never "worked".
 * **When:** a daily report on each project's working days and a weekly report on its weekly day, each in the project's own timezone. A run missed while the worker was stopped is made up (latest only, never auto-approved if more than 6 hours late).

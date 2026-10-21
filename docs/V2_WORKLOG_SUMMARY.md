@@ -1,7 +1,7 @@
 # V2: report what each person recorded, from work records
 
 V1 of P1 reads a Teams channel. V2 does the same job (say what people did) from **work records**: Jira worklogs, Azure DevOps
-time, and the customer Excel timesheets DT3 keeps. Once attached to a project it runs a scan **every day and at the end of the
+time, and the Excel timesheets DT3 people fill in. Once attached to a project it runs a scan **every day and at the end of the
 week** and says who recorded time, who did not, what the recorded time was spent on, and how each person's recorded hours
 compare with a full day (8 hours by default).
 

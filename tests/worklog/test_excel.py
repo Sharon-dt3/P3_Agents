@@ -20,7 +20,7 @@ from worklog.sources import (
 from worklog.sources.excel import parse_date, parse_minutes
 from worklog.testing import MON, TUE, WED
 
-EXAMPLE_TEMPLATE = Path(__file__).resolve().parents[2] / "config" / "timesheets" / "example-customer.yaml"
+EXAMPLE_TEMPLATE = Path(__file__).resolve().parents[2] / "config" / "timesheets" / "example-timesheet.yaml"
 FIRST, LAST = date(2026, 10, 12), date(2026, 10, 18)
 
 
@@ -58,7 +58,7 @@ HEADER = ["Name", "Date", "Hours", "Task"]
 
 def test_the_example_template_loads():
     tpl = load_template(EXAMPLE_TEMPLATE)
-    assert tpl.template_id == "example-customer"
+    assert tpl.template_id == "example-timesheet"
     assert tpl.header_row == 3
     assert tpl.fill_down == frozenset({"person"})
 

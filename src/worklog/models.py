@@ -56,7 +56,7 @@ class SourceProblem:
     """Something a source read but could not use, such as a timesheet row with an unreadable date. It is reported, never skipped quietly."""
 
     source: str
-    where: str  # for example "Customer-X.xlsx, sheet Timesheet, row 14"
+    where: str  # for example "Sharon-timesheet.xlsx, sheet Timesheet, row 14"
     reason: str
 
 

@@ -1,6 +1,6 @@
-# How to read one customer's timesheet. A fictional example: copy it for each real customer layout.
-# Each customer's file can look different, so nothing is guessed: say where the headers are and which header holds what.
-template_id: example-customer
+# How to read one timesheet layout (the Excel sheet employees fill in). A fictional example: copy it for each real layout.
+# Layouts can differ between people or teams, so nothing is guessed: say where the headers are and which header holds what.
+template_id: example-timesheet
 
 # Leave "sheets" out to read every visible sheet, or list the sheet names to read.
 sheets: [Timesheet]

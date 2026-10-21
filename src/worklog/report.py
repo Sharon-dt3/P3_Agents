@@ -31,7 +31,7 @@ from worklog.models import (
 DESCRIPTION_LIMIT = 140
 TASKS_PER_PERSON_IN_WEEK = 5
 NOTE = (
-    "This lists what people recorded in Jira, Azure DevOps and the customer timesheets. It does not say what anyone worked: "
+    "This lists what people recorded in Jira, Azure DevOps and the Excel timesheets. It does not say what anyone worked: "
     "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record."
 )
 DERIVED_NOTE = (
