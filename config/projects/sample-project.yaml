@@ -6,7 +6,24 @@ working_days: [Mon, Tue, Wed, Thu, Fri]
 non_working_dates: []
 expected_hours_per_day: 8
 full_day_tolerance_minutes: 0
-sources: [jira, azure_devops, excel]
+# Where the records come from. This sample reads a file of invented records, so it runs with no real system.
+# A real project lists jira, azure_devops and excel, and gives each a section below (see docs/V2_WORKLOG_SUMMARY.md).
+sources: [mock]
+mock:
+  entries: seed/worklog/sample_entries.json
+
+# A real Jira section looks like this (the token is read from the environment, never written here):
+# jira:
+#   base_url: https://yourcompany.atlassian.net
+#   project_keys: [PROJ]
+# azure_devops:
+#   organization_url: https://dev.azure.com/yourorg
+#   project: Your Project
+#   area_path: Your Project\\Team A     # optional
+# excel:
+#   files:
+#     - path: timesheets/customer-x.xlsx
+#       template: config/timesheets/example-customer.yaml
 
 schedule:
   daily_report_time: "17:30"

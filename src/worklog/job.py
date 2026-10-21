@@ -66,6 +66,7 @@ def _propose_and_send(
     content: str,
     refs: list[str],
     incomplete: bool,
+    allow_auto_approve: bool,
     publisher: Publisher,
     store: ProposalStore,
     db_path: str | Path,
@@ -81,7 +82,7 @@ def _propose_and_send(
     if proposal is None:
         first_ever = not _has_applied(store, config, proposal_type)
         proposal = store.create(type=proposal_type, payload=payload, original_model_output=payload, source_refs=refs, idempotency_key=key)
-        if config.auto_approve_after_first and not first_ever and not incomplete:
+        if config.auto_approve_after_first and allow_auto_approve and not first_ever and not incomplete:
             proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
     elif proposal.status == PENDING:
         proposal = store.refresh_payload(proposal.id, payload=payload, source_refs=refs)
@@ -112,6 +113,7 @@ def run_daily_report(
     publisher: Publisher,
     db_path: str | Path = DEFAULT_DB_PATH,
     store: ProposalStore | None = None,
+    allow_auto_approve: bool = True,
 ) -> JobResult:
     store = store or ProposalStore(db_path)
     if not is_working_day(day, config):
@@ -132,6 +134,7 @@ def run_daily_report(
         content=render_daily(config, breakdown, problems),
         refs=source_refs(shown),
         incomplete=bool(problems),
+        allow_auto_approve=allow_auto_approve,
         publisher=publisher,
         store=store,
         db_path=db_path,
@@ -146,6 +149,7 @@ def run_weekly_report(
     publisher: Publisher,
     db_path: str | Path = DEFAULT_DB_PATH,
     store: ProposalStore | None = None,
+    allow_auto_approve: bool = True,
 ) -> JobResult:
     """The week from its Monday through last_day (normally the Friday)."""
     store = store or ProposalStore(db_path)
@@ -166,6 +170,7 @@ def run_weekly_report(
         content=render_weekly(config, week, problems),
         refs=source_refs(shown),
         incomplete=bool(problems),
+        allow_auto_approve=allow_auto_approve,
         publisher=publisher,
         store=store,
         db_path=db_path,

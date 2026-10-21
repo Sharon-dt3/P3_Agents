@@ -1,0 +1,232 @@
+"""The generic worker: one process that serves every project in config/projects/, each on its own timezone, with nothing hard-coded to a project.
+
+What it does for each project that can start:
+  * a daily report at the project's daily time on its working days, for that day;
+  * a weekly report on the project's weekly day and time, for Monday through that day;
+  * after a stop, a make-up of the latest run each job missed (see RunLedger and Worker.make_ups).
+
+What keeps one project from harming another:
+  * a project whose sources cannot be built (a missing secret, a bad template) is kept in the list with its reason. Its jobs run and report that
+    reason as a failure, in the log and in the result, and post nothing. The other projects are not touched.
+  * a job that raises unexpectedly is caught, logged with its project, and reported as a failure. APScheduler keeps running.
+
+Make-up rules, taken from how P2 does it so the two agents behave the same way:
+  * only runs scheduled after the ledger was first created are made up, so installing this never backfills history;
+  * only the latest missed run of each job, and only within the look-back (default 72 hours);
+  * a run more than six hours late is proposed for a person to approve and is never auto-approved, whatever the project allows;
+  * a run that failed is not recorded as done, so the next start tries it again.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from spine.config.calendar import WEEKDAY_NAMES, is_working_day
+from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
+
+from worklog import job
+from worklog.config import ProjectConfig
+from worklog.job import JobResult, Publisher
+from worklog.sources.base import WorkRecordSource
+
+logger = logging.getLogger(__name__)
+
+DAILY = "daily"
+WEEKLY = "weekly"
+DEFAULT_CATCH_UP_HOURS = 72
+HOLD_AFTER_HOURS = 6
+DONE_STATUSES = frozenset(
+    {job.PUBLISHED, job.AWAITING_APPROVAL, job.REJECTED_STATUS, job.ALREADY_PUBLISHED, job.SKIPPED_NON_WORKING_DAY}
+)
+
+
+def job_id(project_id: str, kind: str) -> str:
+    return f"worklog_{kind}:{project_id}"
+
+
+def _clock(text: str) -> time:
+    hour, minute = (int(part) for part in text.split(":"))
+    return time(hour, minute)
+
+
+class RunLedger:
+    """Which scheduled runs have happened, kept in the database next to the proposals. It is created, and "armed", the first time it is used."""
+
+    def __init__(self, db_path: str | Path, *, now: datetime) -> None:
+        self._path = str(db_path)
+        with closing(sqlite3.connect(self._path)) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS worklog_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))")
+            conn.execute("CREATE TABLE IF NOT EXISTS worklog_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            row = conn.execute("SELECT value FROM worklog_meta WHERE key = 'armed_at'").fetchone()
+            if row is None:
+                conn.execute("INSERT INTO worklog_meta (key, value) VALUES ('armed_at', ?)", (now.isoformat(),))
+                self.armed_at = now
+                self.just_armed = True
+            else:
+                self.armed_at = datetime.fromisoformat(row[0])
+                self.just_armed = False
+            conn.commit()
+
+    def has_run(self, job: str, scheduled_for: datetime) -> bool:
+        with closing(sqlite3.connect(self._path)) as conn:
+            row = conn.execute("SELECT 1 FROM worklog_runs WHERE job_id = ? AND scheduled_for = ?", (job, scheduled_for.isoformat())).fetchone()
+        return row is not None
+
+    def record(self, job: str, scheduled_for: datetime, ran_at: datetime) -> None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO worklog_runs (job_id, scheduled_for, ran_at) VALUES (?, ?, ?)",
+                (job, scheduled_for.isoformat(), ran_at.isoformat()),
+            )
+            conn.commit()
+
+
+@dataclass
+class ProjectRuntime:
+    config: ProjectConfig
+    source: WorkRecordSource | None
+    problem: str | None = None  # why the sources could not be built, when source is None
+
+
+@dataclass(frozen=True)
+class MakeUp:
+    project_id: str
+    kind: str
+    day: date
+    scheduled_for: datetime
+    late_hours: float
+
+
+class Worker:
+    def __init__(
+        self,
+        runtimes: list[ProjectRuntime],
+        *,
+        publisher: Publisher,
+        db_path: str | Path,
+        ledger: RunLedger,
+        catch_up_hours: float = DEFAULT_CATCH_UP_HOURS,
+        now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        self._runtimes = {rt.config.project_id: rt for rt in runtimes}
+        self._publisher = publisher
+        self._db_path = db_path
+        self._ledger = ledger
+        self._catch_up_hours = catch_up_hours
+        self._now = now_fn
+
+    @property
+    def runtimes(self) -> list[ProjectRuntime]:
+        return list(self._runtimes.values())
+
+    @staticmethod
+    def scheduled_for(config: ProjectConfig, kind: str, day: date) -> datetime:
+        text = config.daily_report_time if kind == DAILY else config.weekly_report_time
+        return datetime.combine(day, _clock(text), tzinfo=ZoneInfo(config.timezone))
+
+    def execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool = True) -> JobResult:
+        """Run one job for one project and day, and record it as done if it was. Never raises for a project's own problems."""
+        runtime = self._runtimes[project_id]
+        config = runtime.config
+        if runtime.source is None:
+            result = JobResult(project_id, day.isoformat(), job.FAILED, f"cannot run, nothing was posted: {runtime.problem}")
+        else:
+            try:
+                if kind == DAILY:
+                    result = job.run_daily_report(
+                        config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve
+                    )
+                else:
+                    result = job.run_weekly_report(
+                        config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve
+                    )
+            except Exception:
+                logger.exception("worklog %s %s for project %s raised", kind, day, project_id)
+                result = JobResult(project_id, day.isoformat(), job.FAILED, "an unexpected error stopped this run; nothing was posted (see the log)")
+        logger.info("worklog %s %s project=%s status=%s: %s", kind, day, project_id, result.status, result.detail)
+        if result.status in DONE_STATUSES:
+            self._ledger.record(job_id(project_id, kind), self.scheduled_for(config, kind, day), self._now())
+        return result
+
+    def fire(self, project_id: str, kind: str) -> JobResult:
+        """What the scheduler calls at the project's time: today in the project's own timezone."""
+        config = self._runtimes[project_id].config
+        today = self._now().astimezone(ZoneInfo(config.timezone)).date()
+        return self.execute(project_id, kind, today)
+
+    def _latest_due(self, config: ProjectConfig, kind: str, now: datetime, floor: datetime) -> tuple[date, datetime] | None:
+        zone = ZoneInfo(config.timezone)
+        day = now.astimezone(zone).date()
+        oldest = floor.astimezone(zone).date()
+        while day >= oldest:
+            fires = is_working_day(day, config) if kind == DAILY else WEEKDAY_NAMES[day.weekday()] == config.weekly_report_day
+            if fires:
+                due = self.scheduled_for(config, kind, day)
+                if due <= now:
+                    return (day, due) if due >= floor else None
+            day -= timedelta(days=1)
+        return None
+
+    def make_ups(self, now: datetime | None = None) -> list[MakeUp]:
+        """The runs that were due while the worker was stopped, latest one per job, newer than the ledger and inside the look-back."""
+        now = now or self._now()
+        floor = max(now - timedelta(hours=self._catch_up_hours), self._ledger.armed_at)
+        out: list[MakeUp] = []
+        for runtime in self._runtimes.values():
+            for kind in (DAILY, WEEKLY):
+                found = self._latest_due(runtime.config, kind, now, floor)
+                if found is None:
+                    continue
+                day, due = found
+                if self._ledger.has_run(job_id(runtime.config.project_id, kind), due):
+                    continue
+                out.append(MakeUp(runtime.config.project_id, kind, day, due, (now - due).total_seconds() / 3600))
+        return sorted(out, key=lambda m: (m.scheduled_for, m.project_id, m.kind))
+
+    def catch_up(self, now: datetime | None = None) -> list[tuple[MakeUp, JobResult]]:
+        done = []
+        for makeup in self.make_ups(now):
+            result = self.execute(makeup.project_id, makeup.kind, makeup.day, allow_auto_approve=makeup.late_hours <= HOLD_AFTER_HOURS)
+            done.append((makeup, result))
+        return done
+
+    def scheduler(self) -> BackgroundScheduler:
+        """A scheduler with a daily and a weekly job per project, each in its project's timezone. Not started: the caller starts it."""
+        scheduler = BackgroundScheduler()
+        configs = [rt.config for rt in self._runtimes.values()]
+        add_scheduled_jobs(
+            scheduler,
+            configs,
+            lambda c: ScheduleSpec(job_id(c.project_id, DAILY), c.timezone, list(c.working_days), [], _clock(c.daily_report_time)),
+            self.fire,
+            lambda c: {"project_id": c.project_id, "kind": DAILY},
+        )
+        add_scheduled_jobs(
+            scheduler,
+            configs,
+            lambda c: ScheduleSpec(job_id(c.project_id, WEEKLY), c.timezone, [c.weekly_report_day], [], _clock(c.weekly_report_time)),
+            self.fire,
+            lambda c: {"project_id": c.project_id, "kind": WEEKLY},
+        )
+        return scheduler
+
+    def describe(self) -> list[str]:
+        return self.describe_runtimes(list(self._runtimes.values()))
+
+    @staticmethod
+    def describe_runtimes(runtimes: list[ProjectRuntime]) -> list[str]:
+        lines = []
+        for rt in runtimes:
+            c = rt.config
+            state = "sources ready" if rt.source is not None else f"CANNOT START: {rt.problem}"
+            lines.append(f"{c.project_id} ({c.timezone}): {state}")
+            lines.append(f"  daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
+        return lines

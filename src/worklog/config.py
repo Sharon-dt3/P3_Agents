@@ -9,9 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from spine.config.calendar import WEEKDAY_NAMES
+
+from worklog.sources.azure_devops import AzureDevOpsSettings
+from worklog.sources.jira import JiraSettings
 
 DEFAULT_EXPECTED_MINUTES = 480
 KNOWN_SOURCES = ("jira", "azure_devops", "excel", "mock")
@@ -50,6 +54,10 @@ class ProjectConfig:
     weekly_report_day: str
     weekly_report_time: str
     auto_approve_after_first: bool
+    jira: JiraSettings | None = None  # how to read Jira, when "jira" is one of the sources
+    azure_devops: AzureDevOpsSettings | None = None
+    excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
+    mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
 
     def expected_for(self, person: PersonConfig) -> int:
         return person.expected_minutes_per_day if person.expected_minutes_per_day is not None else self.expected_minutes_per_day
@@ -89,6 +97,115 @@ def _hhmm(value, where: str) -> str:
     if len(parts) != 2 or not all(p.isdigit() for p in parts) or not (0 <= int(parts[0]) < 24 and 0 <= int(parts[1]) < 60):
         raise ConfigError(f"{where}: {value!r} is not a time like 17:30")
     return f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+
+
+def _mapping(raw, where: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where}: must be a mapping of settings")
+    return raw
+
+
+def _string(raw: dict, key: str, where: str, default: str | None = None) -> str | None:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value).strip() == "":
+        raise ConfigError(f"{where}: '{key}' must be text")
+    return str(value).strip()
+
+
+def _whole(raw: dict, key: str, where: str, low: int, high: int | None = None) -> int | None:
+    if key not in raw:
+        return None
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < low or (high is not None and value > high):
+        limit = f"{low} or more" if high is None else f"between {low} and {high}"
+        raise ConfigError(f"{where}: '{key}' must be a whole number {limit}")
+    return value
+
+
+def _choice(raw: dict, key: str, where: str, choices: tuple[str, ...]) -> str | None:
+    value = _string(raw, key, where)
+    if value is not None and value not in choices:
+        raise ConfigError(f"{where}: '{key}' must be one of {', '.join(choices)}, got {value!r}")
+    return value
+
+
+def _web_address(raw: dict, key: str, where: str) -> str:
+    value = str(_require(raw, key, where)).strip()
+    if not value.startswith(("http://", "https://")):
+        raise ConfigError(f"{where}: '{key}' must be a web address starting with https://, got {value!r}")
+    return value.rstrip("/")
+
+
+def _parse_jira(raw, where: str, timezone: str) -> JiraSettings | None:
+    if raw is None:
+        return None
+    where = f"{where} jira"
+    raw = _mapping(raw, where)
+    keys = raw.get("project_keys")
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
+        raise ConfigError(f"{where}: 'project_keys' must list at least one project key, like [PROJ]")
+    options: dict = {}
+    for key in ("email_secret", "token_secret", "api_version"):
+        value = _string(raw, key, where)
+        if value is not None:
+            options[key] = value
+    for key, choices in (("auth_mode", ("basic", "bearer")), ("since_unit", ("ms", "s"))):
+        value = _choice(raw, key, where, choices)
+        if value is not None:
+            options[key] = value
+    for key, low, high in (("lookback_days", 0, 90), ("batch_size", 1, 1000)):
+        value = _whole(raw, key, where, low, high)
+        if value is not None:
+            options[key] = value
+    return JiraSettings(base_url=_web_address(raw, "base_url", where), project_keys=tuple(k.strip() for k in keys), timezone=timezone, **options)
+
+
+def _parse_azure_devops(raw, where: str, timezone: str) -> AzureDevOpsSettings | None:
+    if raw is None:
+        return None
+    where = f"{where} azure_devops"
+    raw = _mapping(raw, where)
+    options: dict = {}
+    for key in ("area_path", "token_secret", "api_version"):
+        value = _string(raw, key, where)
+        if value is not None:
+            options[key] = value
+    auth = _choice(raw, "auth_mode", where, ("pat", "bearer"))
+    if auth is not None:
+        options["auth_mode"] = auth
+    items = _whole(raw, "max_work_items", where, 1)
+    if items is not None:
+        options["max_work_items"] = items
+    if "max_hours_per_edit" in raw:
+        hours = raw["max_hours_per_edit"]
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours <= 0:
+            raise ConfigError(f"{where}: 'max_hours_per_edit' must be a number of hours above 0")
+        options["max_hours_per_edit"] = float(hours)
+    project = str(_require(raw, "project", where)).strip()
+    return AzureDevOpsSettings(organization_url=_web_address(raw, "organization_url", where), project=project, timezone=timezone, **options)
+
+
+def _parse_excel(raw, where: str) -> tuple[tuple[str, str], ...]:
+    if raw is None:
+        return ()
+    where = f"{where} excel"
+    files = _mapping(raw, where).get("files")
+    if not isinstance(files, list) or not files:
+        raise ConfigError(f"{where}: 'files' must list at least one workbook with its template")
+    out = []
+    for index, entry in enumerate(files, start=1):
+        entry = _mapping(entry, f"{where} file {index}")
+        out.append((str(_require(entry, "path", f"{where} file {index}")), str(_require(entry, "template", f"{where} file {index}"))))
+    return tuple(out)
+
+
+def _parse_mock(raw, where: str) -> str | None:
+    if raw is None:
+        return None
+    where = f"{where} mock"
+    return str(_require(_mapping(raw, where), "entries", where))
 
 
 def parse_project_config(data: dict) -> ProjectConfig:
@@ -155,10 +272,16 @@ def parse_project_config(data: dict) -> ProjectConfig:
     if weekly_day not in WEEKDAY_NAMES:
         raise ConfigError(f"{where}: weekly_report_day {weekly_day!r} is not one of {', '.join(WEEKDAY_NAMES)}")
 
+    timezone = str(_require(data, "timezone", where))
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ConfigError(f"{where}: timezone {timezone!r} is not a timezone name like Asia/Colombo") from None
+
     return ProjectConfig(
         project_id=project_id,
         display_name=str(data.get("display_name") or project_id),
-        timezone=str(_require(data, "timezone", where)),
+        timezone=timezone,
         working_days=working_days,
         non_working_dates=_dates(data.get("non_working_dates"), f"{where} non_working_dates"),
         expected_minutes_per_day=expected,
@@ -170,6 +293,10 @@ def parse_project_config(data: dict) -> ProjectConfig:
         weekly_report_day=weekly_day,
         weekly_report_time=_hhmm(schedule.get("weekly_report_time", "17:45"), f"{where} weekly_report_time"),
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
+        jira=_parse_jira(data.get("jira"), where, timezone),
+        azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
+        excel_files=_parse_excel(data.get("excel"), where),
+        mock_entries=_parse_mock(data.get("mock"), where),
     )
 
 

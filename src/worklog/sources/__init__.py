@@ -20,6 +20,7 @@ from worklog.sources.excel import (
     load_template,
     parse_template,
 )
+from worklog.sources.jira import JiraSettings, JiraSource, build_jira_source
 from worklog.sources.mock import MockWorkRecordSource
 
 __all__ = [
@@ -27,6 +28,8 @@ __all__ = [
     "AzureDevOpsSource",
     "CompositeSource",
     "ExcelTimesheetSource",
+    "JiraSettings",
+    "JiraSource",
     "MockWorkRecordSource",
     "SourceError",
     "SourceResult",
@@ -35,6 +38,7 @@ __all__ = [
     "TimesheetTemplate",
     "WorkRecordSource",
     "build_azure_devops_source",
+    "build_jira_source",
     "load_template",
     "parse_template",
     "read_source",
