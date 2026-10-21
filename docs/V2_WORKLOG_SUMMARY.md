@@ -26,6 +26,23 @@ Try it on the fictional sample project:
     uv run python scripts/run_worklog_report.py --kind daily  --date 2026-10-12
     uv run python scripts/run_worklog_report.py --kind weekly --date 2026-10-16
 
+## Running it
+
+One worker serves every project file in `config/projects/`. A project is a settings file; adding a project means adding a file.
+
+    uv run python scripts/run_worklog_worker.py --check          # load every project, build its sources, print what would run
+    uv run python scripts/run_worklog_worker.py --once --project sample-project --kind daily --date 2026-10-13
+    uv run python scripts/run_worklog_worker.py                  # make up missed runs, then run on schedule until stopped
+
+* **Shadow mode is the default.** Reports are proposed for a person to approve, and an approved report is written to
+  `data/logs/worklog_shadow.log` instead of being posted. Add `--publisher teams` only when you mean it.
+* **One project cannot stop another.** A project with a missing secret or a bad template is listed as "CANNOT START" with its reason, and the
+  rest run.
+* **After a stop,** the latest missed run of each job is made up. Nothing before the first start is ever backfilled, and a run more than six
+  hours late waits for a person even if the project allows auto-approval.
+* **Each project names its sources** in its settings file (`jira`, `azure_devops`, `excel`, or `mock`), each with its own section. Credentials are
+  never in the file: it names the secret, and the secret is read from `.env` or the environment.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
@@ -43,8 +60,9 @@ Try it on the fictional sample project:
 * **The real connectors.** Jira worklogs, Azure DevOps time and Excel timesheets. Research is done; the open questions are in
   the list below.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
-* **Scheduling.** The jobs are functions; the scheduler wiring (daily, and Friday for the week) is not added.
-* **A live runner.** Built generically from the start: it must read every project in `config/projects/`, not one hard-coded project.
+* **Delivery to Teams for real, and the approval path.** Today an approved report is written to the shadow file. Posting to Teams and approving from the
+  existing dashboard or cards are not wired for V2 yet.
+* **Supervision and alerts** for a missed run or an unreadable source.
 
 ## Decisions to confirm with the lead
 

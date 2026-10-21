@@ -91,9 +91,14 @@ rule-breaking mutations were all caught by a test.
 | WLK-22 (part) | Report marks derived hours, flags entries added after the daily report, lists unreadable records and says it is incomplete | Done | Tests |
 | WLK-16 | Jira connector | Built | A simulated Jira built from the documented shapes. **Not yet a real instance.** `scripts/worklog_check_jira.py` confirms the assumptions listed at the top of `sources/jira.py` |
 | WLK-30 (part) | Secret provider reading the environment | Done | Tests. The AWS Secrets Manager provider is still to build |
+| WLK-18 (derived method) | Azure DevOps connector: hours inferred from Completed Work edits, labelled derived; corrections, huge edits and unknown times reported | Built | A simulated Azure DevOps. **Not yet a real organisation.** The 7pace route is not built |
+| WLK-21 | Project settings carry each source's details; a builder turns them into the project's sources | Done | Tests |
+| WLK-25 | Daily and weekly schedules per project timezone; make-up of missed runs after a stop (latest only, never before the ledger existed, late runs never auto-approved) | Done | Tests, including two timezones |
+| WLK-26 | Generic worker: every file in `config/projects/` is served, one project that cannot start does not stop the others | Done | Tests. `scripts/run_worklog_worker.py` |
+| WLK-28 | Shadow mode, the default: reports go to a local file and nothing is posted | Done | Tests |
 
-Every rule above was also checked by deliberately breaking it and confirming a test fails (53 such checks so far; one gap, the Jira
-lookback, was found this way and fixed). A simulated source proves the logic. It cannot prove the real system behaves as documented,
+Every rule above was also checked by deliberately breaking it and confirming a test fails (over 100 such checks so far; three gaps were found this way and fixed:
+the Jira lookback, the escaping of Azure DevOps project names, and the log redaction). A simulated source proves the logic. It cannot prove the real system behaves as documented,
 which is why access (WLK-10) and real samples (WLK-11) are still the gate.
 
 Rules already enforced in code and pinned by tests: same record read twice counts once; the same entry id in two sources is two
