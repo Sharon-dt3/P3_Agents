@@ -54,6 +54,7 @@ class ProjectConfig:
     weekly_report_day: str
     weekly_report_time: str
     auto_approve_after_first: bool
+    approvers: tuple[str, ...] = ()  # who may approve or reject this project's reports; empty means anyone who names themselves
     jira: JiraSettings | None = None  # how to read Jira, when "jira" is one of the sources
     azure_devops: AzureDevOpsSettings | None = None
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
@@ -97,6 +98,14 @@ def _hhmm(value, where: str) -> str:
     if len(parts) != 2 or not all(p.isdigit() for p in parts) or not (0 <= int(parts[0]) < 24 and 0 <= int(parts[1]) < 60):
         raise ConfigError(f"{where}: {value!r} is not a time like 17:30")
     return f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+
+
+def _parse_approvers(raw, where: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(a, str) and a.strip() for a in raw):
+        raise ConfigError(f"{where} publish: 'approvers' must be a list of names or emails")
+    return tuple(a.strip() for a in raw)
 
 
 def _mapping(raw, where: str) -> dict:
@@ -293,6 +302,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         weekly_report_day=weekly_day,
         weekly_report_time=_hhmm(schedule.get("weekly_report_time", "17:45"), f"{where} weekly_report_time"),
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
+        approvers=_parse_approvers(publish.get("approvers"), where),
         jira=_parse_jira(data.get("jira"), where, timezone),
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),

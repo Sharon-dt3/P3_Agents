@@ -21,6 +21,7 @@ from spine.approval.write_guard import WriteRefusedError, guarded_send
 from spine.config.calendar import is_working_day
 
 from p1.storage.db import DEFAULT_DB_PATH
+from worklog.audit import write_audit
 from worklog.config import ProjectConfig
 from worklog.hours import breakdown_for_day, breakdown_for_week, dedupe, week_start_for
 from worklog.models import SourceProblem
@@ -82,8 +83,16 @@ def _propose_and_send(
     if proposal is None:
         first_ever = not _has_applied(store, config, proposal_type)
         proposal = store.create(type=proposal_type, payload=payload, original_model_output=payload, source_refs=refs, idempotency_key=key)
+        write_audit(
+            db_path,
+            actor="agent",
+            action="proposal.created",
+            entity_id=proposal.id,
+            details={"type": proposal_type, "project": config.project_id, "date": day_text, "incomplete": incomplete, "records": len(refs)},
+        )
         if config.auto_approve_after_first and allow_auto_approve and not first_ever and not incomplete:
             proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+            write_audit(db_path, actor=AUTO_APPROVE_APPROVER_ID, action="proposal.approved", entity_id=proposal.id, details={"automatic": True})
     elif proposal.status == PENDING:
         proposal = store.refresh_payload(proposal.id, payload=payload, source_refs=refs)
 
@@ -102,6 +111,7 @@ def _propose_and_send(
         if status == APPLIED:
             return JobResult(config.project_id, day_text, ALREADY_PUBLISHED, "already sent", proposal.id, incomplete)
         raise
+    write_audit(db_path, actor="agent", action="proposal.sent", entity_id=proposal.id, details={"target": config.target_channel_id})
     return JobResult(config.project_id, day_text, PUBLISHED, "sent", proposal.id, incomplete)
 
 
