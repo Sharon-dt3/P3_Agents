@@ -18,10 +18,14 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 for _path in (_REPO_ROOT / "src", _REPO_ROOT / "packages" / "spine" / "src"):
     sys.path.insert(0, str(_path))
 
-from worklog.config import ConfigError, load_project_config  # noqa: E402
-from worklog.hours import breakdown_for_day, breakdown_for_week, week_start_for  # noqa: E402
-from worklog.report import render_daily, render_weekly  # noqa: E402
-from worklog.sources import MockWorkRecordSource, SourceError  # noqa: E402
+from worklog.config import ConfigError, load_project_config
+from worklog.hours import (
+    breakdown_for_day,
+    breakdown_for_week,
+    week_start_for,
+)
+from worklog.report import render_daily, render_weekly
+from worklog.sources import MockWorkRecordSource, SourceError
 
 
 def main(argv: list[str] | None = None) -> int:
