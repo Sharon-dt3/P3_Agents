@@ -2,20 +2,27 @@
 
 Every entry line shows the source and links to (or names) the original record, and descriptions are the source's own words,
 only collapsed to one line and clipped. The report says "recorded", never "worked": it knows what people entered, not what they did.
+
+Three things are marked rather than hidden: time that was derived instead of logged, entries added after their day's report,
+and records a source could not read (the report then says it is incomplete).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 
 from worklog.config import ProjectConfig
+from worklog.hours import is_late
 from worklog.models import (
+    DERIVED,
     FULL,
     NONE,
     NOT_EXPECTED,
     SHORT,
     DayBreakdown,
     PersonDay,
+    SourceProblem,
     WeekBreakdown,
     WorkEntry,
 )
@@ -25,6 +32,10 @@ TASKS_PER_PERSON_IN_WEEK = 5
 NOTE = (
     "This lists what people recorded in Jira, Azure DevOps and the customer timesheets. It does not say what anyone worked: "
     "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record."
+)
+DERIVED_NOTE = (
+    "Derived: this time is worked out from changes to a work item's Completed Work, so the person and the day are those of the "
+    "edit, not necessarily of the work."
 )
 
 
@@ -52,12 +63,22 @@ def _link(entry: WorkEntry) -> str:
     return f"{entry.source} {entry.ref}"
 
 
-def _entry_line(entry: WorkEntry) -> str:
-    return f"  - {fmt(entry.minutes)} · {_clip(entry.description)} ({_link(entry)})"
+def _entry_line(config: ProjectConfig, entry: WorkEntry) -> str:
+    marks = []
+    if entry.kind == DERIVED:
+        marks.append("derived")
+    if is_late(config, entry):
+        marks.append(f"added after the {config.daily_report_time} report")
+    suffix = f" · {' · '.join(marks)}" if marks else ""
+    return f"  - {fmt(entry.minutes)} · {_clip(entry.description)} ({_link(entry)}){suffix}"
 
 
-def _person_lines(person: PersonDay) -> list[str]:
-    return [_entry_line(e) for e in person.entries]
+def _person_lines(config: ProjectConfig, person: PersonDay) -> list[str]:
+    return [_entry_line(config, e) for e in person.entries]
+
+
+def _derived_part(person: PersonDay) -> str:
+    return f" ({fmt(person.derived_minutes)} derived)" if person.derived_minutes else ""
 
 
 def _unmatched_lines(entries: tuple[WorkEntry, ...]) -> list[str]:
@@ -70,24 +91,47 @@ def _unmatched_lines(entries: tuple[WorkEntry, ...]) -> list[str]:
     return lines
 
 
-def render_daily(config: ProjectConfig, breakdown: DayBreakdown) -> str:
-    lines = [f"# {config.display_name}: time recorded on {_day_label(breakdown.day)}", "", NOTE, ""]
+def _problem_lines(problems: Sequence[SourceProblem]) -> list[str]:
+    lines = [f"## Records that could not be read ({len(problems)})"]
+    if not problems:
+        return [*lines, "- none"]
+    lines.append("These are not counted anywhere above, so the report is incomplete until they are fixed.")
+    for p in problems:
+        lines.append(f"- {p.source}, {p.where}: {_clip(p.reason)}")
+    return lines
+
+
+def _header(title: str, problems: Sequence[SourceProblem]) -> list[str]:
+    lines = [f"# {title}", "", NOTE]
+    if problems:
+        lines += ["", f"**Incomplete:** {len(problems)} record(s) could not be read and are not counted. See the end of this report."]
+    return [*lines, ""]
+
+
+def _footer_notes(entries: list[WorkEntry]) -> list[str]:
+    return ["", DERIVED_NOTE] if any(e.kind == DERIVED for e in entries) else []
+
+
+def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
+    lines = _header(f"{config.display_name}: time recorded on {_day_label(breakdown.day)}", problems)
 
     full = breakdown.with_status(FULL)
     lines.append(f"## Recorded a full day ({len(full)})")
     if not full:
         lines.append("- none")
     for p in full:
-        lines.append(f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)}")
-        lines.extend(_person_lines(p))
+        lines.append(f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)}{_derived_part(p)}")
+        lines.extend(_person_lines(config, p))
 
     short = breakdown.with_status(SHORT)
     lines += ["", f"## Recorded less than a full day ({len(short)})"]
     if not short:
         lines.append("- none")
     for p in short:
-        lines.append(f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)} ({fmt(p.shortfall_minutes)} short)")
-        lines.extend(_person_lines(p))
+        lines.append(
+            f"- **{p.display_name}**: {fmt(p.recorded_minutes)} of {fmt(p.expected_minutes)} ({fmt(p.shortfall_minutes)} short){_derived_part(p)}"
+        )
+        lines.extend(_person_lines(config, p))
 
     none = breakdown.with_status(NONE)
     lines += ["", f"## Recorded nothing ({len(none)})"]
@@ -101,9 +145,11 @@ def render_daily(config: ProjectConfig, breakdown: DayBreakdown) -> str:
         tail = f", and recorded {fmt(p.recorded_minutes)} anyway" if p.recorded_minutes else ""
         lines.append(f"- {p.display_name}: {p.not_expected_reason}{tail}")
         if p.recorded_minutes:
-            lines.extend(_person_lines(p))
+            lines.extend(_person_lines(config, p))
 
-    lines += ["", *_unmatched_lines(breakdown.unmatched)]
+    lines += ["", *_unmatched_lines(breakdown.unmatched), "", *_problem_lines(problems)]
+    shown = [e for p in breakdown.people for e in p.entries]
+    lines += _footer_notes(shown)
     return "\n".join(lines) + "\n"
 
 
@@ -119,16 +165,19 @@ def _day_cell(person: PersonDay) -> str:
     return f"{name} {fmt(person.recorded_minutes)}"
 
 
-def render_weekly(config: ProjectConfig, week: WeekBreakdown) -> str:
+def render_weekly(config: ProjectConfig, week: WeekBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
     span = f"{_day_label(week.first_day)} to {_day_label(week.last_day)}"
-    lines = [f"# {config.display_name}: time recorded, {span}", "", NOTE, "", "## Each person against the expected days"]
+    lines = _header(f"{config.display_name}: time recorded, {span}", problems)
+    lines.append("## Each person against the expected days")
     for person in week.people:
         expected = person.expected_minutes
         if expected == 0 and person.recorded_minutes == 0:
             lines.append(f"- **{person.display_name}**: nothing expected this week")
             continue
         gap = f", {fmt(person.shortfall_minutes)} short" if person.shortfall_minutes else ""
-        lines.append(f"- **{person.display_name}**: {fmt(person.recorded_minutes)} recorded of {fmt(expected)} expected{gap}")
+        derived = sum(d.derived_minutes for d in person.days)
+        derived_part = f" ({fmt(derived)} derived)" if derived else ""
+        lines.append(f"- **{person.display_name}**: {fmt(person.recorded_minutes)} recorded of {fmt(expected)} expected{gap}{derived_part}")
         lines.append("  - " + " · ".join(_day_cell(d) for d in person.days))
         for description, minutes in person.task_minutes[:TASKS_PER_PERSON_IN_WEEK]:
             lines.append(f"  - {fmt(minutes)} · {_clip(description)}")
@@ -139,10 +188,25 @@ def render_weekly(config: ProjectConfig, week: WeekBreakdown) -> str:
     nothing = [p for p in week.people if p.recorded_minutes == 0 and p.expected_minutes > 0]
     lines += ["", f"## Recorded nothing all week ({len(nothing)})"]
     lines += [f"- {p.display_name}" for p in nothing] or ["- none"]
-    lines += ["", *_unmatched_lines(week.unmatched)]
+
+    shown = [e for d in week.days for p in d.people for e in p.entries]
+    late = sorted((e for e in shown if is_late(config, e)), key=lambda e: (e.work_date, e.source, e.entry_id))
+    lines += ["", f"## Added after the daily report ({len(late)})"]
+    if not late:
+        lines.append("- none")
+    else:
+        lines.append(f"Recorded after {config.daily_report_time} on the day they are for, so a daily report would not have shown them.")
+        names = {p.person_id: p.display_name for p in week.people}
+        owner = {e.key: names[p.person_id] for d in week.days for p in d.people for e in p.entries}
+        for e in late:
+            lines.append(f"- {owner[e.key]}, {_day_label(e.work_date)}: {fmt(e.minutes)} · {_clip(e.description)} ({_link(e)})")
+
+    lines += ["", *_unmatched_lines(week.unmatched), "", *_problem_lines(problems)]
+    lines += _footer_notes(shown)
     return "\n".join(lines) + "\n"
 
 
 def source_refs(entries: list[WorkEntry]) -> list[str]:
     """What the proposal cites: one reference per entry the report shows."""
     return sorted({f"{e.source}:{e.entry_id}" for e in entries})
+

@@ -23,8 +23,9 @@ from spine.config.calendar import is_working_day
 from p1.storage.db import DEFAULT_DB_PATH
 from worklog.config import ProjectConfig
 from worklog.hours import breakdown_for_day, breakdown_for_week, dedupe, week_start_for
+from worklog.models import SourceProblem
 from worklog.report import render_daily, render_weekly, source_refs
-from worklog.sources.base import SourceError, WorkRecordSource
+from worklog.sources.base import SourceError, WorkRecordSource, read_source
 
 DAILY_TYPE = "worklog_daily_publish"
 WEEKLY_TYPE = "worklog_weekly_publish"
@@ -49,6 +50,7 @@ class JobResult:
     status: str
     detail: str
     proposal_id: str | None = None
+    incomplete: bool = False  # some records could not be read; the report says so and is never auto-approved
 
 
 def _has_applied(store: ProposalStore, config: ProjectConfig, proposal_type: str) -> bool:
@@ -63,6 +65,7 @@ def _propose_and_send(
     day_text: str,
     content: str,
     refs: list[str],
+    incomplete: bool,
     publisher: Publisher,
     store: ProposalStore,
     db_path: str | Path,
@@ -72,12 +75,13 @@ def _propose_and_send(
         "date": day_text,
         "target_channel": config.target_channel_id,
         "content": content,
+        "incomplete": incomplete,
     }
     proposal = store.get_by_idempotency_key(key)
     if proposal is None:
         first_ever = not _has_applied(store, config, proposal_type)
         proposal = store.create(type=proposal_type, payload=payload, original_model_output=payload, source_refs=refs, idempotency_key=key)
-        if config.auto_approve_after_first and not first_ever:
+        if config.auto_approve_after_first and not first_ever and not incomplete:
             proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
     elif proposal.status == PENDING:
         proposal = store.refresh_payload(proposal.id, payload=payload, source_refs=refs)
@@ -91,13 +95,13 @@ def _propose_and_send(
     except WriteRefusedError:
         status = store.get(proposal.id).status
         if status == PENDING:
-            return JobResult(config.project_id, day_text, AWAITING_APPROVAL, "awaiting human approval", proposal.id)
+            return JobResult(config.project_id, day_text, AWAITING_APPROVAL, "awaiting human approval", proposal.id, incomplete)
         if status == REJECTED:
-            return JobResult(config.project_id, day_text, REJECTED_STATUS, "this report was rejected", proposal.id)
+            return JobResult(config.project_id, day_text, REJECTED_STATUS, "this report was rejected", proposal.id, incomplete)
         if status == APPLIED:
-            return JobResult(config.project_id, day_text, ALREADY_PUBLISHED, "already sent", proposal.id)
+            return JobResult(config.project_id, day_text, ALREADY_PUBLISHED, "already sent", proposal.id, incomplete)
         raise
-    return JobResult(config.project_id, day_text, PUBLISHED, "sent", proposal.id)
+    return JobResult(config.project_id, day_text, PUBLISHED, "sent", proposal.id, incomplete)
 
 
 def run_daily_report(
@@ -113,9 +117,11 @@ def run_daily_report(
     if not is_working_day(day, config):
         return JobResult(config.project_id, day.isoformat(), SKIPPED_NON_WORKING_DAY, "not a working day for this project")
     try:
-        entries = dedupe(source.fetch(config.project_id, day, day))
+        result = read_source(source, config.project_id, day, day)
     except SourceError as exc:
         return JobResult(config.project_id, day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
+    entries = dedupe(result.entries)
+    problems: list[SourceProblem] = list(result.problems)
     breakdown = breakdown_for_day(config, entries, day)
     shown = [e for p in breakdown.people for e in p.entries] + list(breakdown.unmatched)
     return _propose_and_send(
@@ -123,8 +129,9 @@ def run_daily_report(
         proposal_type=DAILY_TYPE,
         key=f"{config.project_id}:{day.isoformat()}:worklog_daily_publish",
         day_text=day.isoformat(),
-        content=render_daily(config, breakdown),
+        content=render_daily(config, breakdown, problems),
         refs=source_refs(shown),
+        incomplete=bool(problems),
         publisher=publisher,
         store=store,
         db_path=db_path,
@@ -144,9 +151,11 @@ def run_weekly_report(
     store = store or ProposalStore(db_path)
     first_day = week_start_for(last_day)
     try:
-        entries = dedupe(source.fetch(config.project_id, first_day, last_day))
+        result = read_source(source, config.project_id, first_day, last_day)
     except SourceError as exc:
         return JobResult(config.project_id, first_day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
+    entries = dedupe(result.entries)
+    problems: list[SourceProblem] = list(result.problems)
     week = breakdown_for_week(config, entries, last_day)
     shown = [e for d in week.days for p in d.people for e in p.entries] + list(week.unmatched)
     return _propose_and_send(
@@ -154,8 +163,9 @@ def run_weekly_report(
         proposal_type=WEEKLY_TYPE,
         key=f"{config.project_id}:{first_day.isoformat()}:worklog_weekly_publish",
         day_text=first_day.isoformat(),
-        content=render_weekly(config, week),
+        content=render_weekly(config, week, problems),
         refs=source_refs(shown),
+        incomplete=bool(problems),
         publisher=publisher,
         store=store,
         db_path=db_path,

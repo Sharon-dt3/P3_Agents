@@ -6,7 +6,7 @@ The file is {"project_id": "...", "entries": [{entry_id, source, identity, work_
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from worklog.models import WorkEntry
@@ -45,6 +45,12 @@ class MockWorkRecordSource:
                         minutes=int(raw["minutes"]),
                         description=str(raw["description"]),
                         ref=str(raw["ref"]),
+                        kind=str(raw.get("kind", "logged")),
+                        task_key=raw.get("task_key"),
+                        project_key=raw.get("project_key"),
+                        source_version=raw.get("source_version"),
+                        identity_display=raw.get("identity_display"),
+                        recorded_at=datetime.fromisoformat(raw["recorded_at"]) if raw.get("recorded_at") else None,
                     )
                 )
             except (ValueError, TypeError) as exc:

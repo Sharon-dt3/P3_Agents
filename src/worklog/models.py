@@ -6,12 +6,15 @@ Time is whole minutes, never floats, so sums are exact and a 7h 30m day is never
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 FULL = "full"  # recorded at least the expected time
 SHORT = "short"  # recorded something, but less than expected
 NONE = "none"  # expected to record, recorded nothing
 NOT_EXPECTED = "not_expected"  # on leave or a non-working day
+
+LOGGED = "logged"  # the source records this time directly
+DERIVED = "derived"  # worked out from other data, such as the change in an Azure DevOps Completed Work field
 
 
 @dataclass(frozen=True)
@@ -25,14 +28,33 @@ class WorkEntry:
     minutes: int
     description: str  # verbatim from the source: issue key and title, work note, timesheet row text
     ref: str  # a link, or an id, that opens the original record
+    kind: str = LOGGED  # LOGGED or DERIVED
+    task_key: str | None = None  # the issue or work item the time was spent on
+    project_key: str | None = None
+    source_version: str | None = None  # for a file: which version of it was read
+    identity_display: str | None = None  # the name the source shows for the person
+    recorded_at: datetime | None = None  # when the entry was created or last edited, with a timezone
 
     def __post_init__(self) -> None:
         if self.minutes < 0:
             raise ValueError(f"{self.source} entry {self.entry_id}: minutes cannot be negative ({self.minutes})")
+        if self.kind not in (LOGGED, DERIVED):
+            raise ValueError(f"{self.source} entry {self.entry_id}: kind must be {LOGGED!r} or {DERIVED!r}, got {self.kind!r}")
+        if self.recorded_at is not None and self.recorded_at.tzinfo is None:
+            raise ValueError(f"{self.source} entry {self.entry_id}: recorded_at needs a timezone")
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.source, self.entry_id)
+
+
+@dataclass(frozen=True)
+class SourceProblem:
+    """Something a source read but could not use, such as a timesheet row with an unreadable date. It is reported, never skipped quietly."""
+
+    source: str
+    where: str  # for example "Customer-X.xlsx, sheet Timesheet, row 14"
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +72,10 @@ class PersonDay:
     def shortfall_minutes(self) -> int:
         """What is missing against the expected day. Time recorded beyond it on one day never covers another day."""
         return max(0, self.expected_minutes - self.recorded_minutes)
+
+    @property
+    def derived_minutes(self) -> int:
+        return sum(e.minutes for e in self.entries if e.kind == DERIVED)
 
 
 @dataclass(frozen=True)

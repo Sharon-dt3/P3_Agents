@@ -13,7 +13,8 @@ Rules, each of which a report states or a test pins:
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from spine.config.calendar import is_working_day
 
@@ -85,6 +86,17 @@ def breakdown_for_day(config: ProjectConfig, entries: list[WorkEntry], day: date
             status = NONE
         people.append(PersonDay(person.person_id, person.display_name, day, status, expected, recorded, mine))
     return DayBreakdown(day, tuple(people), tuple(sorted(unmatched, key=lambda e: (e.source, e.entry_id))))
+
+
+def report_cutoff(config: ProjectConfig, day: date) -> datetime:
+    """The moment after which an entry for `day` was recorded too late to be in that day's report: the report time, in the project's timezone."""
+    hour, minute = (int(part) for part in config.daily_report_time.split(":"))
+    return datetime.combine(day, time(hour, minute), tzinfo=ZoneInfo(config.timezone))
+
+
+def is_late(config: ProjectConfig, entry: WorkEntry) -> bool:
+    """True when the entry was created or edited after its day's report time. An entry that does not say when it was recorded is never called late."""
+    return entry.recorded_at is not None and entry.recorded_at > report_cutoff(config, entry.work_date)
 
 
 def week_start_for(day: date) -> date:

@@ -28,6 +28,7 @@ dependencies = [
     # here so `uv sync` wires the workspace member before that migration
     # starts.
     "spine",
+    "openpyxl>=3.1.5",
 ]
 
 [project.scripts]
