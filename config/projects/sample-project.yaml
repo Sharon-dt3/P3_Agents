@@ -1,0 +1,40 @@
+# A fictional project, for running V2 end to end on the mock source. Names, accounts and links are invented.
+project_id: sample-project
+display_name: Sample Project
+timezone: Asia/Colombo
+working_days: [Mon, Tue, Wed, Thu, Fri]
+non_working_dates: []
+expected_hours_per_day: 8
+full_day_tolerance_minutes: 0
+sources: [jira, azure_devops, excel]
+
+schedule:
+  daily_report_time: "17:30"
+  weekly_report_day: Fri
+  weekly_report_time: "17:45"
+
+publish:
+  # Where the approved report is posted. Use a separate summary channel while testing.
+  target_channel_id: "sample-summary-channel"
+  # A report names who recorded nothing, so a person approves every one. Turn on only when the lead agrees.
+  auto_approve_after_first: false
+
+people:
+  - person_id: nimal
+    display_name: Nimal Perera
+    identities: {jira: [acc-nimal]}
+  - person_id: kasun
+    display_name: Kasun Fernando
+    identities:
+      jira: [acc-kasun]
+      azure_devops: [kasun.f@example.invalid]
+  - person_id: dilini
+    display_name: Dilini Jayasinghe
+    identities: {jira: [acc-dilini]}
+  - person_id: ruwan
+    display_name: Ruwan Silva
+    identities: {jira: [acc-ruwan]}
+    leave_dates: ["2026-10-13"]
+  - person_id: sanduni
+    display_name: Sanduni Weerasinghe
+    identities: {excel: ["Sanduni Weerasinghe"]}

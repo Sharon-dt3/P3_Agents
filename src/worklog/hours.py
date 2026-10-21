@@ -1,0 +1,117 @@
+"""Hours per person per day and per week, against an expected day. Pure arithmetic over records: no model, no clock, no I/O.
+
+Rules, each of which a report states or a test pins:
+  * An entry belongs to the person whose configured identity for that source matches it. An entry that matches nobody is kept
+    and reported as unmatched, never dropped, because dropping it would quietly under-count someone.
+  * The same (source, entry id) read twice counts once.
+  * A day is FULL when the recorded minutes reach the expected minutes (less the project's tolerance), SHORT when something was
+    recorded but not enough, NONE when nothing was. On a non-working day or a leave day nothing is expected (NOT_EXPECTED), and
+    anything recorded is still shown.
+  * Time recorded beyond the expected day never makes up a shortfall on another day.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, timedelta
+
+from spine.config.calendar import is_working_day
+
+from worklog.config import PersonConfig, ProjectConfig, normalise_identity
+from worklog.models import (
+    FULL,
+    NONE,
+    NOT_EXPECTED,
+    SHORT,
+    DayBreakdown,
+    PersonDay,
+    PersonWeek,
+    WeekBreakdown,
+    WorkEntry,
+)
+
+
+def dedupe(entries: list[WorkEntry]) -> list[WorkEntry]:
+    seen: set[tuple[str, str]] = set()
+    out: list[WorkEntry] = []
+    for entry in entries:
+        if entry.key in seen:
+            continue
+        seen.add(entry.key)
+        out.append(entry)
+    return out
+
+
+def _directory(config: ProjectConfig) -> dict[tuple[str, str], PersonConfig]:
+    return {(source, normalise_identity(name)): person for person in config.people for source, name in person.identities}
+
+
+def _people_in_order(config: ProjectConfig) -> list[PersonConfig]:
+    return sorted(config.people, key=lambda p: (p.display_name.casefold(), p.person_id))
+
+
+def breakdown_for_day(config: ProjectConfig, entries: list[WorkEntry], day: date) -> DayBreakdown:
+    directory = _directory(config)
+    by_person: dict[str, list[WorkEntry]] = defaultdict(list)
+    unmatched: list[WorkEntry] = []
+    for entry in dedupe(entries):
+        if entry.work_date != day:
+            continue
+        owner = directory.get((entry.source, normalise_identity(entry.identity)))
+        if owner is None:
+            unmatched.append(entry)
+        else:
+            by_person[owner.person_id].append(entry)
+
+    working = is_working_day(day, config)
+    people: list[PersonDay] = []
+    for person in _people_in_order(config):
+        mine = tuple(sorted(by_person.get(person.person_id, []), key=lambda e: (e.source, e.entry_id)))
+        recorded = sum(e.minutes for e in mine)
+        reason = None
+        if not working:
+            reason = "non-working day"
+        elif day in person.leave_dates:
+            reason = "on leave"
+        if reason is not None:
+            people.append(PersonDay(person.person_id, person.display_name, day, NOT_EXPECTED, 0, recorded, mine, reason))
+            continue
+        expected = config.expected_for(person)
+        if recorded + config.full_day_tolerance_minutes >= expected:
+            status = FULL
+        elif recorded > 0:
+            status = SHORT
+        else:
+            status = NONE
+        people.append(PersonDay(person.person_id, person.display_name, day, status, expected, recorded, mine))
+    return DayBreakdown(day, tuple(people), tuple(sorted(unmatched, key=lambda e: (e.source, e.entry_id))))
+
+
+def week_start_for(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def breakdown_for_week(config: ProjectConfig, entries: list[WorkEntry], last_day: date) -> WeekBreakdown:
+    """Monday of last_day's week through last_day."""
+    first_day = week_start_for(last_day)
+    unique = dedupe(entries)
+    days = tuple(breakdown_for_day(config, unique, first_day + timedelta(days=n)) for n in range((last_day - first_day).days + 1))
+
+    people: list[PersonWeek] = []
+    for person in _people_in_order(config):
+        person_days = tuple(p for d in days for p in d.people if p.person_id == person.person_id)
+        minutes_by_task: dict[str, int] = defaultdict(int)
+        for pd in person_days:
+            for entry in pd.entries:
+                minutes_by_task[entry.description] += entry.minutes
+        tasks = tuple(sorted(minutes_by_task.items(), key=lambda item: (-item[1], item[0])))
+        people.append(PersonWeek(person.person_id, person.display_name, person_days, tasks))
+
+    seen: set[tuple[str, str]] = set()
+    unmatched: list[WorkEntry] = []
+    for d in days:
+        for entry in d.unmatched:
+            if entry.key not in seen:
+                seen.add(entry.key)
+                unmatched.append(entry)
+    return WeekBreakdown(first_day, last_day, days, tuple(people), tuple(unmatched))

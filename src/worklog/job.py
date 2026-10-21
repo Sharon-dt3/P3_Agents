@@ -1,0 +1,162 @@
+"""The scheduled jobs: read the records, build the report, propose it, and send it only once a person has approved.
+
+Same shape as P1's daily digest job, so the approval gate, the audit log and the write guard are the existing ones, not new ones:
+one proposal per project per day (or week), refreshed while it is still pending, and sent only through guarded_send.
+
+Two rules specific to this agent:
+  * A report is always proposed for a person to approve. A report that names who recorded nothing is about individuals, so
+    auto-approval after the first one is off unless the project's config turns it on.
+  * A source that cannot be read stops the job and posts nothing. It is never turned into "nobody recorded anything".
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Protocol
+
+from spine.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
+from spine.approval.write_guard import WriteRefusedError, guarded_send
+from spine.config.calendar import is_working_day
+
+from p1.storage.db import DEFAULT_DB_PATH
+from worklog.config import ProjectConfig
+from worklog.hours import breakdown_for_day, breakdown_for_week, dedupe, week_start_for
+from worklog.report import render_daily, render_weekly, source_refs
+from worklog.sources.base import SourceError, WorkRecordSource
+
+DAILY_TYPE = "worklog_daily_publish"
+WEEKLY_TYPE = "worklog_weekly_publish"
+AUTO_APPROVE_APPROVER_ID = "system:auto-approve"
+
+PUBLISHED = "published"
+AWAITING_APPROVAL = "awaiting_approval"
+REJECTED_STATUS = "rejected"
+ALREADY_PUBLISHED = "already_published"
+SKIPPED_NON_WORKING_DAY = "skipped_non_working_day"
+FAILED = "failed"
+
+
+class Publisher(Protocol):
+    def post_channel_message(self, channel_id: str, content: str) -> object: ...
+
+
+@dataclass(frozen=True)
+class JobResult:
+    project_id: str
+    day: str
+    status: str
+    detail: str
+    proposal_id: str | None = None
+
+
+def _has_applied(store: ProposalStore, config: ProjectConfig, proposal_type: str) -> bool:
+    return any(p.payload.get("project_id") == config.project_id for p in store.list_by_status(APPLIED) if p.type == proposal_type)
+
+
+def _propose_and_send(
+    config: ProjectConfig,
+    *,
+    proposal_type: str,
+    key: str,
+    day_text: str,
+    content: str,
+    refs: list[str],
+    publisher: Publisher,
+    store: ProposalStore,
+    db_path: str | Path,
+) -> JobResult:
+    payload = {
+        "project_id": config.project_id,
+        "date": day_text,
+        "target_channel": config.target_channel_id,
+        "content": content,
+    }
+    proposal = store.get_by_idempotency_key(key)
+    if proposal is None:
+        first_ever = not _has_applied(store, config, proposal_type)
+        proposal = store.create(type=proposal_type, payload=payload, original_model_output=payload, source_refs=refs, idempotency_key=key)
+        if config.auto_approve_after_first and not first_ever:
+            proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+    elif proposal.status == PENDING:
+        proposal = store.refresh_payload(proposal.id, payload=payload, source_refs=refs)
+
+    def send_fn() -> object:
+        fresh = store.get(proposal.id)
+        return publisher.post_channel_message(fresh.payload["target_channel"], fresh.payload["content"])
+
+    try:
+        guarded_send(proposal.id, action_type="channel_post", target=config.target_channel_id, send_fn=send_fn, store=store, db_path=db_path)
+    except WriteRefusedError:
+        status = store.get(proposal.id).status
+        if status == PENDING:
+            return JobResult(config.project_id, day_text, AWAITING_APPROVAL, "awaiting human approval", proposal.id)
+        if status == REJECTED:
+            return JobResult(config.project_id, day_text, REJECTED_STATUS, "this report was rejected", proposal.id)
+        if status == APPLIED:
+            return JobResult(config.project_id, day_text, ALREADY_PUBLISHED, "already sent", proposal.id)
+        raise
+    return JobResult(config.project_id, day_text, PUBLISHED, "sent", proposal.id)
+
+
+def run_daily_report(
+    config: ProjectConfig,
+    source: WorkRecordSource,
+    day: date,
+    *,
+    publisher: Publisher,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    store: ProposalStore | None = None,
+) -> JobResult:
+    store = store or ProposalStore(db_path)
+    if not is_working_day(day, config):
+        return JobResult(config.project_id, day.isoformat(), SKIPPED_NON_WORKING_DAY, "not a working day for this project")
+    try:
+        entries = dedupe(source.fetch(config.project_id, day, day))
+    except SourceError as exc:
+        return JobResult(config.project_id, day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
+    breakdown = breakdown_for_day(config, entries, day)
+    shown = [e for p in breakdown.people for e in p.entries] + list(breakdown.unmatched)
+    return _propose_and_send(
+        config,
+        proposal_type=DAILY_TYPE,
+        key=f"{config.project_id}:{day.isoformat()}:worklog_daily_publish",
+        day_text=day.isoformat(),
+        content=render_daily(config, breakdown),
+        refs=source_refs(shown),
+        publisher=publisher,
+        store=store,
+        db_path=db_path,
+    )
+
+
+def run_weekly_report(
+    config: ProjectConfig,
+    source: WorkRecordSource,
+    last_day: date,
+    *,
+    publisher: Publisher,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    store: ProposalStore | None = None,
+) -> JobResult:
+    """The week from its Monday through last_day (normally the Friday)."""
+    store = store or ProposalStore(db_path)
+    first_day = week_start_for(last_day)
+    try:
+        entries = dedupe(source.fetch(config.project_id, first_day, last_day))
+    except SourceError as exc:
+        return JobResult(config.project_id, first_day.isoformat(), FAILED, f"could not read the records, nothing was posted: {exc}")
+    week = breakdown_for_week(config, entries, last_day)
+    shown = [e for d in week.days for p in d.people for e in p.entries] + list(week.unmatched)
+    return _propose_and_send(
+        config,
+        proposal_type=WEEKLY_TYPE,
+        key=f"{config.project_id}:{first_day.isoformat()}:worklog_weekly_publish",
+        day_text=first_day.isoformat(),
+        content=render_weekly(config, week),
+        refs=source_refs(shown),
+        publisher=publisher,
+        store=store,
+        db_path=db_path,
+    )

@@ -1,0 +1,91 @@
+"""The one normal shape every source's records are turned into, and the shapes the hours calculation produces.
+
+Time is whole minutes, never floats, so sums are exact and a 7h 30m day is never 7.499999 hours.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+FULL = "full"  # recorded at least the expected time
+SHORT = "short"  # recorded something, but less than expected
+NONE = "none"  # expected to record, recorded nothing
+NOT_EXPECTED = "not_expected"  # on leave or a non-working day
+
+
+@dataclass(frozen=True)
+class WorkEntry:
+    """One record of time spent, exactly as a source gave it, with the day it was done on in the project's timezone."""
+
+    entry_id: str  # unique within its source
+    source: str  # jira | azure_devops | excel | mock
+    identity: str  # who the source says did it: a Jira account id, an Azure DevOps name, a name in a timesheet
+    work_date: date
+    minutes: int
+    description: str  # verbatim from the source: issue key and title, work note, timesheet row text
+    ref: str  # a link, or an id, that opens the original record
+
+    def __post_init__(self) -> None:
+        if self.minutes < 0:
+            raise ValueError(f"{self.source} entry {self.entry_id}: minutes cannot be negative ({self.minutes})")
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.source, self.entry_id)
+
+
+@dataclass(frozen=True)
+class PersonDay:
+    person_id: str
+    display_name: str
+    day: date
+    status: str  # FULL | SHORT | NONE | NOT_EXPECTED
+    expected_minutes: int
+    recorded_minutes: int
+    entries: tuple[WorkEntry, ...] = ()
+    not_expected_reason: str | None = None  # "on leave" | "non-working day" when status is NOT_EXPECTED
+
+    @property
+    def shortfall_minutes(self) -> int:
+        """What is missing against the expected day. Time recorded beyond it on one day never covers another day."""
+        return max(0, self.expected_minutes - self.recorded_minutes)
+
+
+@dataclass(frozen=True)
+class DayBreakdown:
+    day: date
+    people: tuple[PersonDay, ...]
+    unmatched: tuple[WorkEntry, ...] = ()  # entries whose identity belongs to nobody on the roster: shown, never dropped
+
+    def with_status(self, status: str) -> tuple[PersonDay, ...]:
+        return tuple(p for p in self.people if p.status == status)
+
+
+@dataclass(frozen=True)
+class PersonWeek:
+    person_id: str
+    display_name: str
+    days: tuple[PersonDay, ...]
+    task_minutes: tuple[tuple[str, int], ...] = field(default=())  # (description, minutes), largest first
+
+    @property
+    def expected_minutes(self) -> int:
+        return sum(d.expected_minutes for d in self.days if d.status != NOT_EXPECTED)
+
+    @property
+    def recorded_minutes(self) -> int:
+        return sum(d.recorded_minutes for d in self.days)
+
+    @property
+    def shortfall_minutes(self) -> int:
+        return sum(d.shortfall_minutes for d in self.days if d.status != NOT_EXPECTED)
+
+
+@dataclass(frozen=True)
+class WeekBreakdown:
+    first_day: date
+    last_day: date
+    days: tuple[DayBreakdown, ...]
+    people: tuple[PersonWeek, ...]
+    unmatched: tuple[WorkEntry, ...] = ()
