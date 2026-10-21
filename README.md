@@ -4,6 +4,24 @@ Reads allowlisted Microsoft Teams channels, tracks who has and hasn't posted an 
 
 **Status:** P1's core build (CHN-01 through CHN-29) is complete against the mock Teams adapter, all 34 committed golden-case metrics passing (see Eval results below). CHN-01's live Graph credential is no longer the open item: tenant admin consent landed, and as of 2026-09-19 `GraphTeamsReader` has read and persisted a real message from a real Teams channel (`p1-agent-test`) against the real DigitalT3 tenant -- see the Status table's C2 row and Key decisions below. Two of the three allowlisted channels (`proj-alpha`, `proj-beta`) are still mock-fixture ids, not real Graph channels -- see "Connecting to a real Microsoft Team" for what a full, not single-channel, live run still needs. CHN-17's scheduler is also now live-verified, not just built: `scripts/live_runner_p1_agent_test.py` and `scripts/live_runner_teams_agent_test.py` ran unattended for hours against two real Teams channels on real APScheduler schedules -- see the Status table's C7 row.
 
+## V2: work-record summary (Jira, Azure DevOps, Excel timesheets)
+
+V2 does the same job as P1 (publish what people did) but reads recorded time instead of channel chat: Jira worklogs, Azure DevOps Completed Work, and DT3's Excel customer timesheets. It lives in `src/worklog/` and runs beside P1 without touching it.
+
+* **What it says:** who recorded time and who did not, what each person recorded, and a breakdown against an 8-hour day (full, short, none). Reports say "recorded", never "worked".
+* **When:** a daily report on each project's working days and a weekly report on its weekly day, each in the project's own timezone. A run missed while the worker was stopped is made up (latest only, never auto-approved if more than 6 hours late).
+* **Timezones:** a project has a timezone and each person may have their own, so a person's records count toward their own day. Teams that span timezones (for example Colombo, India and the USA) use `report_for: previous_day`, and the settings refuse a report time earlier than anyone's day end.
+* **Safe by default:** a person approves every report, and approved reports go to a local shadow file unless Teams is chosen explicitly. A source that cannot be read posts nothing, and unreadable records are listed in the report, which is then marked "Incomplete". Every figure links to its source record.
+* **Status:** built and tested against simulated systems only. It has not yet been run against a real Jira, Azure DevOps or timesheet. One real post to `teams-agent-test` has been made with sample data.
+
+Try it (sample project, nothing is posted):
+
+    uv run python scripts/run_worklog_worker.py --check
+    uv run python scripts/run_worklog_report.py
+    uv run streamlit run app/worklog_approvals.py --server.port 8503
+
+Setup, approval, the first real post and the timezone settings are in [docs/V2_WORKLOG_SUMMARY.md](docs/V2_WORKLOG_SUMMARY.md). The plan, decisions and open questions are in [docs/V2_IMPLEMENTATION_PLAN.md](docs/V2_IMPLEMENTATION_PLAN.md).
+
 ## Prerequisites
 
 - uv (Python package/project manager): https://docs.astral.sh/uv/
