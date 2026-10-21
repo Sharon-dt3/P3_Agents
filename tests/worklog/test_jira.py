@@ -290,3 +290,20 @@ def test_read_source_and_a_whole_report_from_jira_records(config):
 
 def test_the_dates_in_the_fixture_are_what_the_tests_assume():
     assert date(2026, 10, 12) == MON
+
+
+def test_the_lookback_moves_the_since_time_back_by_exactly_that_many_days():
+    def since_for(lookback):
+        fake = FakeJira([worklog(1)])
+        source(fake, JiraSettings(base_url=BASE, project_keys=("PROJ",), timezone="Asia/Colombo", lookback_days=lookback)).read("p", MON, MON)
+        return int(next(r for r in fake.requests if r.url.path.endswith("worklog/updated")).url.params["since"])
+
+    assert since_for(0) - since_for(7) == 7 * 24 * 3600 * 1000
+    assert since_for(0) - since_for(1) == 24 * 3600 * 1000
+
+
+def test_a_worklog_logged_before_its_report_day_is_still_found_with_the_default_lookback():
+    # the connector asks for changes since a lookback before the window; the simulated Jira returns everything it holds
+    early = worklog(1, started="2026-10-14T09:00:00.000+0530", updated="2026-10-12T08:00:00.000+0530")
+    wed = date(2026, 10, 14)
+    assert [e.entry_id for e in source(FakeJira([early])).read("p", wed, wed).entries] == ["1"]
