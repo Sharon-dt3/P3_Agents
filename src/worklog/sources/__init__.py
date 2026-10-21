@@ -7,6 +7,27 @@ from worklog.sources.base import (
     WorkRecordSource,
     read_source,
 )
+from worklog.sources.excel import (
+    ExcelTimesheetSource,
+    TemplateError,
+    TimesheetFile,
+    TimesheetTemplate,
+    load_template,
+    parse_template,
+)
 from worklog.sources.mock import MockWorkRecordSource
 
-__all__ = ["CompositeSource", "MockWorkRecordSource", "SourceError", "SourceResult", "WorkRecordSource", "read_source"]
+__all__ = [
+    "CompositeSource",
+    "ExcelTimesheetSource",
+    "MockWorkRecordSource",
+    "SourceError",
+    "SourceResult",
+    "TemplateError",
+    "TimesheetFile",
+    "TimesheetTemplate",
+    "WorkRecordSource",
+    "load_template",
+    "parse_template",
+    "read_source",
+]

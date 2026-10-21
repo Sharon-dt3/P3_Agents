@@ -1,0 +1,29 @@
+# How to read one customer's timesheet. A fictional example: copy it for each real customer layout.
+# Each customer's file can look different, so nothing is guessed: say where the headers are and which header holds what.
+template_id: example-customer
+
+# Leave "sheets" out to read every visible sheet, or list the sheet names to read.
+sheets: [Timesheet]
+
+# The row that holds the headers, counting from 1.
+header_row: 3
+
+# field: the header text in that row (case does not matter). date and hours are required.
+columns:
+  person: Name
+  date: Date
+  hours: Hours
+  description: Task
+  task: Ticket          # optional: the issue or work item the time was spent on
+
+# decimal (7.5 means 7h 30m), hhmm (7:30), or minutes (450)
+hours_format: decimal
+
+# How dates written as text look. Real Excel dates are read as they are. Several formats can be listed.
+date_formats: ["%d/%m/%Y", "%Y-%m-%d"]
+
+# When a name or date is written once and merged over the rows below it, list the field here.
+fill_down: [person]
+
+# If each person has their own sheet and the name is in a fixed cell, use this instead of a "person" column:
+# person_cell: B1
