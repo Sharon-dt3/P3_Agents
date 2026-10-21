@@ -32,6 +32,7 @@ from spine.approval.write_guard import WriteRefusedError, guarded_send
 from worklog.audit import scrub, write_audit
 from worklog.config import normalise_identity
 from worklog.job import DAILY_TYPE, WEEKLY_TYPE
+from worklog.wiring import load_projects
 
 REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE)
 SENT = "sent"
@@ -108,6 +109,14 @@ def check_approver(approver_id: str, allowed: tuple[str, ...]) -> None:
         raise ApprovalError(f"{approver_id!r} is not one of this project's approvers")
 
 
+def allowed_approvers_for(projects_dir: str | Path, project_id: str) -> tuple[str, ...]:
+    """The project's approvers. Fails closed: a report whose project file cannot be found cannot be decided."""
+    for config in load_projects(projects_dir).projects:
+        if config.project_id == project_id:
+            return config.approvers
+    raise ApprovalError(f"cannot check who may decide reports for project {project_id!r}: its project file was not found or could not be read")
+
+
 def _send(proposal: Proposal, *, approver_id: str, publisher: Publisher, store: ProposalStore, db_path: str | Path) -> ActionResult:
     def send_fn() -> object:
         fresh = store.get(proposal.id)
@@ -175,6 +184,7 @@ __all__ = [
     "ApprovalError",
     "ProposalNotFoundError",
     "ReportSummary",
+    "allowed_approvers_for",
     "approve_and_send",
     "check_approver",
     "list_reports",

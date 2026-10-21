@@ -18,7 +18,6 @@ from pathlib import Path
 from worklog import approval
 from worklog.audit import read_audit
 from worklog.publishers import SHADOW, TEAMS, build_publisher
-from worklog.wiring import load_projects
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,15 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
     no.add_argument("proposal_id")
     no.add_argument("--reason", default=None)
     return parser
-
-
-def _allowed_approvers(base: Path, projects_dir: str, project_id: str) -> tuple[str, ...]:
-    """The project's approvers. Fails closed: a report whose project file cannot be found cannot be decided from here."""
-    loaded = load_projects(base / projects_dir)
-    for config in loaded.projects:
-        if config.project_id == project_id:
-            return config.approvers
-    raise approval.ApprovalError(f"cannot check who may decide reports for project {project_id!r}: its project file was not found or could not be read")
 
 
 def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, print_fn: Callable[[str], None] = print) -> int:
@@ -84,7 +74,7 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
                 print_fn(f"{row['created_at']}  {row['actor']}  {row['action']}" + (f"  ({detail})" if detail else ""))
             return 0
 
-        allowed = _allowed_approvers(base, args.projects_dir, project_id)
+        allowed = approval.allowed_approvers_for(base / args.projects_dir, project_id)
         if args.command == "approve":
             publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
             result = approval.approve_and_send(proposal.id, approver_id=approver, publisher=publisher, db_path=db_path, allowed_approvers=allowed)
