@@ -100,7 +100,7 @@ class FakeOrg:
             if fragment in path:
                 return httpx.Response(status, json={"message": "nope"})
         if path == "/dt3/_apis/projects":
-            names = sorted(self.projects)
+            names = list(self.projects)  # in the order they were given, not sorted: Azure DevOps makes no promise about the order
             skip, top = int(request.url.params.get("$skip", 0)), int(request.url.params.get("$top", 100))
             return httpx.Response(200, json={"count": len(names), "value": [{"name": n} for n in names[skip : skip + top]]})
         match = re.match(r"^/dt3/([^/]+)/_apis/(.*)$", path)
