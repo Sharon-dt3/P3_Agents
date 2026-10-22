@@ -67,7 +67,9 @@ class StubReader:
         self.calls.append((first_day, last_day, only))
         if self.fail:
             raise SourceError(self.fail)
-        return summary(first_day, last_day)
+        result = summary(first_day, last_day)
+        result.today = now.astimezone(COLOMBO).date()  # the day the report is being made
+        return result
 
 
 @pytest.fixture
@@ -302,3 +304,25 @@ def test_the_scheduled_report_uses_the_projects_own_working_days_and_hours_for_e
     assert "## Effort logged in Jira, against the day" in content
     assert "Expected: 7h a day for 4 working days (28h)." in content  # Friday is not one of this project's working days
     assert "- **Vijai**: 0m logged of 28h expected (28h short). Active in RSA" in content
+
+
+SATURDAY_MORNING = datetime(2026, 10, 24, 4, 0, tzinfo=timezone.utc)  # Friday has started by now
+
+
+def _effort_header(db, cfg):
+    result = activity_job.run_activity_weekly(cfg, StubReader(), FRI, publisher=RecordingPublisher(), db_path=db, now=SATURDAY_MORNING)
+    return ProposalStore(db).get(result.proposal_id).payload["content"]
+
+
+def test_the_default_working_week_counts_friday_once_it_has_started(db):
+    assert "Expected: 8h a day for 5 working days (40h)." in _effort_header(db, config())
+
+
+def test_a_day_that_is_not_one_of_the_projects_working_days_is_not_expected_even_when_it_has_started(db):
+    assert "Expected: 8h a day for 4 working days (32h)." in _effort_header(db, config(working_days=["Mon", "Tue", "Wed", "Thu"]))
+
+
+def test_a_listed_holiday_is_not_an_expected_day(db):
+    cfg = config(non_working_dates=["2026-10-20"])  # the Tuesday
+    result = activity_job.run_activity_weekly(cfg, StubReader(), THU, publisher=RecordingPublisher(), db_path=db, now=NOW)
+    assert "Expected: 8h a day for 3 working days (24h)." in ProposalStore(db).get(result.proposal_id).payload["content"]
