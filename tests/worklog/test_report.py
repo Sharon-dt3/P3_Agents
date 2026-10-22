@@ -174,6 +174,8 @@ def test_an_entry_label_puts_the_ticket_in_front_unless_the_description_already_
     assert entry("123", "Task 123 Login").label == "Task 123 Login"
     assert entry("12", "Task 123 Login").label == "12: Task 123 Login"  # 12 is not the whole number 123
     assert entry("PROJ-1", "PROJ-10 Other thing").label == "PROJ-1: PROJ-10 Other thing"
+    assert entry("23", "Task 123 Login").label == "23: Task 123 Login"  # 23 is the end of 123, not a number of its own
+    assert entry("1.5", "Item 125 done").label == "1.5: Item 125 done"  # a dot in a ticket is a dot, not "any character"
     assert entry("48213", "see (48213)").label == "see (48213)"  # punctuation next to it is fine
 
 
