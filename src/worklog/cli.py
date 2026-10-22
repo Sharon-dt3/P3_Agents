@@ -137,6 +137,9 @@ def main(
 
     for line in worker.describe():
         print_fn(line)
+    automatic = [rt.config.project_id for rt in runtimes if not rt.config.require_approval]
+    if automatic and args.publisher == TEAMS:
+        print_fn(f"WARNING: no person approves reports for {', '.join(automatic)}; they are posted to Teams as soon as they are made.")
     print_fn(f"Publisher: {args.publisher}" + ("  (reports are written to a file, nothing is posted)" if args.publisher == SHADOW else ""))
     if ledger.just_armed:
         print_fn("Catch-up: armed now. From here on, a run missed while this is stopped is made up at the next start.")

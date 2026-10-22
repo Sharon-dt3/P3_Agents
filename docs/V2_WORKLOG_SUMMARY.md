@@ -165,7 +165,10 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
 * **Daily (17:30):** what happened in Jira that day, today included. **Weekly (Friday 17:45):** Monday through that day.
 * **What it says:** today's changes by person; per project the issues by status (to do, in progress, done), who changed what (with the fields), status changes with who and when, what was
   created and resolved, comments, who has what assigned, and the time logged. Apps and automations are shown as "(app)".
-* **Approval and posting are as for any report:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
+* **Approval and posting are as for any report by default:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
+* **To publish with no approval at all,** put `require_approval: false` under `publish:`. Every report is then approved automatically (the audit trail says `system:auto-approve`) and posted as soon as it is made,
+  daily and weekly. Two things still wait for a person: a report made up more than 6 hours late after the worker was stopped, and a work-record report with unreadable records. The worker's `--check` prints
+  `NO APPROVAL NEEDED`, and starting it with `--publisher teams` prints a WARNING naming the reports that post without approval. The re-read-at-approval step below does not apply, since there is no approval click.
 * **Approving re-reads Jira, so what goes out is the latest, and never a text you have not read.** On Approve the report is read again. If only the "read at" time changed, the
   fresh report is sent. If anything else changed (someone changed something since you opened it), **nothing is sent**: the waiting report is replaced by the fresh one and you approve it
   again. If Jira cannot be read, nothing is sent and the report stays waiting. Untick "Re-read Jira when I approve" on the dashboard (or use `worklog_approve.py approve ID --no-refresh`)

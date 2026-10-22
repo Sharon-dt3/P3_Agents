@@ -64,6 +64,7 @@ class ProjectConfig:
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
     require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
+    require_approval: bool = True  # false: every report is approved automatically and posted as soon as it is made (never for a report that is incomplete or more than 6 hours late)
     report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity: what happened in Jira (who changed what, progress, time logged)
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
@@ -176,6 +177,13 @@ def _check_timezones_fit(where: str, project_tz: str, people: list[PersonConfig]
                 f"{where} person {person.person_id}: their day in {person.timezone} ends at {needed.strftime('%H:%M')} {project_tz} the next day, which is after "
                 f"the report time {report_time}. Set schedule.daily_report_time to {needed.strftime('%H:%M')} or later."
             )
+
+
+def _parse_require_approval(publish: dict, where: str) -> bool:
+    value = publish.get("require_approval", True)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} publish: 'require_approval' must be true or false, got {value!r}")
+    return value
 
 
 def _parse_approvers(raw, where: str) -> tuple[str, ...]:
@@ -419,6 +427,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         weekly_report_time=_hhmm(schedule.get("weekly_report_time", "17:45"), f"{where} weekly_report_time"),
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
         approvers=_parse_approvers(publish.get("approvers"), where),
+        require_approval=_parse_require_approval(publish, where),
         jira=_parse_jira(data.get("jira"), where, timezone, keys_optional=report == JIRA_ACTIVITY),
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),

@@ -94,7 +94,8 @@ def _propose_and_send(
             entity_id=proposal.id,
             details={"type": proposal_type, "project": config.project_id, "date": day_text, "incomplete": incomplete, "records": len(refs)},
         )
-        if config.auto_approve_after_first and allow_auto_approve and not first_ever and not incomplete:
+        automatic = (not config.require_approval) or (config.auto_approve_after_first and not first_ever)
+        if automatic and allow_auto_approve and not incomplete:
             proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
             write_audit(db_path, actor=AUTO_APPROVE_APPROVER_ID, action="proposal.approved", entity_id=proposal.id, details={"automatic": True})
     elif proposal.status == PENDING:
