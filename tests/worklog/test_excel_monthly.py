@@ -156,6 +156,9 @@ def test_a_date_whose_day_name_fits_both_readings_is_reported_not_guessed():
         (excel_date(2026, 1, 9), "tue", date(2026, 9, 1)),
         (excel_date(2026, 1, 9), " TUESDAY ", date(2026, 9, 1)),
         (excel_date(2026, 1, 9), "Friday", date(2026, 1, 9)),  # 9 January 2026 really is a Friday
+        (excel_date(2026, 12, 10), "Monday", date(2026, 10, 12)),  # the 12th is the last day that can be swapped: 12 October read as 10 December
+        (excel_date(2026, 9, 13), "Sunday", date(2026, 9, 13)),  # the 13th cannot be swapped (there is no 13th month)
+        (excel_date(2026, 6, 9), "Sunday", date(2026, 9, 6)),  # 6 September is a Sunday
         (date(2026, 2, 9), "Wednesday", date(2026, 9, 2)),
         ("14/9/2026", "Sunday", date(2026, 9, 14)),
     ],
