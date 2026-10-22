@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 from worklog.http import HttpClient, HttpError
@@ -33,6 +33,9 @@ CATEGORY_NAMES = {"new": TO_DO, "indeterminate": IN_PROGRESS, "done": DONE}
 STATUS_MOVES_SHOWN = 10
 RESOLVED_SHOWN = 8
 FIELDS_SHOWN = 4
+MAX_LINK_KEYS = 100  # a link that lists issues by key stays short enough for a chat message; a longer list is left as plain text rather than cut
+MESSAGE_BUDGET = 20000  # characters; a Teams message holds about 28 KB, so a report over this gives up its longest links first (see render_activity)
+SMALLER_LINK_LISTS = (MAX_LINK_KEYS, 25, 0)
 ISSUE_FIELDS = "summary,status,assignee,created,updated,resolutiondate,project,comment"
 
 
@@ -253,6 +256,41 @@ def _is_person(name: str) -> bool:
     return not name.endswith("(app)")
 
 
+def _key_order(key: str) -> tuple[str, int]:
+    project, _, number = key.rpartition("-")
+    return project, int(number) if number.isdigit() else 0
+
+
+class _Links:
+    """Markdown links into Jira, so every project, issue and count in the report opens the thing it names. A count links to a search for exactly the issues
+    it counts (by key, or by project and status), never to a looser search that would show a different number. A list of more than MAX_LINK_KEYS issues is
+    left as plain text. Links only read: they open Jira pages and change nothing."""
+
+    def __init__(self, host: str, max_keys: int = MAX_LINK_KEYS) -> None:
+        self.base = f"https://{host}"
+        self.max_keys = max_keys
+
+    def project(self, key: str) -> str:
+        return f"[{key}]({self.base}/browse/{key})"
+
+    def issue(self, key: str) -> str:
+        return f"[{key}]({self.base}/browse/{key})"
+
+    def search(self, text: str, jql: str) -> str:
+        return f"[{text}]({self.base}/issues/?jql={quote(jql, safe='')})"
+
+    def issues(self, text: str, keys: Any) -> str:
+        wanted = sorted({k for k in keys if k}, key=_key_order)
+        if not wanted or len(wanted) > self.max_keys:
+            return text
+        return self.search(text, f"key in ({','.join(wanted)}) ORDER BY key ASC")
+
+    def status(self, text: str, project: str, category: str | None, count: int) -> str:
+        if not count:
+            return text
+        return self.search(text, f"project = {project}" + (f' AND statusCategory = "{category}"' if category else ""))
+
+
 def render_activity(
     summary: ActivitySummary,
     zone: ZoneInfo | None = None,
@@ -260,11 +298,23 @@ def render_activity(
     working_days: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri"),
     non_working_dates: frozenset[date] = frozenset(),
     expected_minutes: int = 480,
+    max_link_keys: int | None = None,
 ) -> str:
+    """The report text. Its links open Jira pages and searches. A report over MESSAGE_BUDGET characters is made again with shorter lists of issues behind
+    its counts (then none), so the wording is never cut to fit and the short links (projects, single issues, status counts) always stay."""
+    if max_link_keys is None:
+        for limit in SMALLER_LINK_LISTS:
+            text = render_activity(
+                summary, zone, working_days=working_days, non_working_dates=non_working_dates, expected_minutes=expected_minutes, max_link_keys=limit
+            )
+            if len(text) <= MESSAGE_BUDGET:
+                break
+        return text
     zone = zone or ZoneInfo(summary.timezone)
     local = lambda m: m.astimezone(zone)
     span = _day(summary.first_day) if summary.first_day == summary.last_day else f"{_day(summary.first_day)} to {_day(summary.last_day)}"
     includes_today = summary.first_day <= summary.today <= summary.last_day
+    links = _Links(summary.host, max_link_keys)
     lines = [
         f"**Jira activity: {span}**",
         "",
@@ -293,13 +343,15 @@ def render_activity(
         lines += ["", f"## Today ({_day(summary.today)})"]
         by_person: dict[str, list[Change]] = defaultdict(list)
         comments: Counter[str] = Counter()
+        commented_on: dict[str, set[str]] = defaultdict(set)
         for p in summary.projects:
             for c in p.changes:
                 if local(c.when).date() == summary.today:
                     by_person[c.author].append(c)
-            for when, who, _ in p.comments:
+            for when, who, issue in p.comments:
                 if local(when).date() == summary.today:
                     comments[who] += 1
+                    commented_on[who].add(issue)
         people = sorted(set(by_person) | set(comments), key=lambda n: (-len(by_person.get(n, [])), n))
         if not people:
             lines.append("- No changes or comments in Jira today.")
@@ -309,9 +361,11 @@ def render_activity(
             projs = sorted({c.project for c in changes})
             parts = []
             if changes:
-                parts.append(f"{_plural(len(changes), 'change')} on {_plural(len(issues), 'issue')} in {', '.join(projs)} ({_top_fields(changes)})")
+                parts.append(
+                    f"{_plural(len(changes), 'change')} on {links.issues(_plural(len(issues), 'issue'), issues)} in {', '.join(links.project(x) for x in projs)} ({_top_fields(changes)})"
+                )
             if comments[name]:
-                parts.append(_plural(comments[name], "comment"))
+                parts.append(links.issues(_plural(comments[name], "comment"), commented_on[name]))
             lines.append(f"- **{name}**: " + "; ".join(parts))
 
     # ---- by project
@@ -323,20 +377,32 @@ def render_activity(
         lines.append("- None: no changes, comments, new or resolved issues, and nothing in progress.")
     for p in active:
         c = p.counts
-        lines.append(f"- **{p.key}, {p.name}**: {_plural(len(p.issues), 'issue')} ({c[TO_DO]} to do, {c[IN_PROGRESS]} in progress, {c[DONE]} done)")
+        mix = ", ".join(
+            links.status(f"{c[cat]} {label}", p.key, cat, c[cat]) for cat, label in ((TO_DO, "to do"), (IN_PROGRESS, "in progress"), (DONE, "done"))
+        )
+        lines.append(f"- **{links.project(p.key)}, {p.name}**: {links.status(_plural(len(p.issues), 'issue'), p.key, None, len(p.issues))} ({mix})")
         movement = []
         if p.created:
-            movement.append(f"{len(p.created)} created")
+            movement.append(links.issues(f"{len(p.created)} created", [r.key for r in p.created]))
         if p.resolved:
-            movement.append(f"{len(p.resolved)} resolved")
+            movement.append(links.issues(f"{len(p.resolved)} resolved", [r.key for r in p.resolved]))
         if p.touched:
-            movement.append(f"{len(p.touched)} touched")
+            movement.append(links.issues(f"{len(p.touched)} touched", p.touched))
         if movement:
             lines.append(f"  - In the period: {', '.join(movement)}")
         who: Counter[str] = Counter(ch.author for ch in p.changes)
         talked: Counter[str] = Counter(name for _, name, _ in p.comments)
         for name in sorted(set(who) | set(talked), key=lambda n: (-who.get(n, 0), n)):
-            bits = [x for x in (_plural(who[name], "change") if who[name] else "", _plural(talked[name], "comment") if talked[name] else "") if x]
+            changed = {ch.issue_key for ch in p.changes if ch.author == name}
+            discussed = {issue for _, who_, issue in p.comments if who_ == name}
+            bits = [
+                x
+                for x in (
+                    links.issues(_plural(who[name], "change"), changed) if who[name] else "",
+                    links.issues(_plural(talked[name], "comment"), discussed) if talked[name] else "",
+                )
+                if x
+            ]
             fields = _top_fields([ch for ch in p.changes if ch.author == name])
             lines.append(f"  - {name}: {', '.join(bits)}" + (f" ({fields})" if fields else ""))
         here = {name: m for (name, proj), m in logged.items() if proj == p.key and m}
@@ -350,22 +416,24 @@ def render_activity(
         else:
             lines.append("  - Effort logged here: none")
         workload: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        open_keys: dict[str, list[str]] = defaultdict(list)
         for i in p.issues:
             if i.assignee and i.category != DONE:
                 workload[i.assignee][0 if i.category == TO_DO else 1] += 1
+                open_keys[i.assignee].append(i.key)
         for name, (todo, doing) in sorted(workload.items(), key=lambda kv: (-sum(kv[1]), kv[0])):
-            lines.append(f"  - {name} has {_plural(todo + doing, 'open issue')} assigned ({todo} to do, {doing} in progress)")
+            lines.append(f"  - {name} has {links.issues(_plural(todo + doing, 'open issue'), open_keys[name])} assigned ({todo} to do, {doing} in progress)")
         moves = sorted((ch for ch in p.changes if ch.field == "status"), key=lambda ch: ch.when, reverse=True)
         for ch in moves[:STATUS_MOVES_SHOWN]:
-            lines.append(f"  - {ch.issue_key} {ch.issue_title[:80]}: {ch.before} → {ch.after} ({ch.author}, {_day(local(ch.when).date())})")
+            lines.append(f"  - {links.issue(ch.issue_key)} {ch.issue_title[:80]}: {ch.before} → {ch.after} ({ch.author}, {_day(local(ch.when).date())})")
         if len(moves) > STATUS_MOVES_SHOWN:
             lines.append(f"  - and {len(moves) - STATUS_MOVES_SHOWN} more status changes")
         for row in sorted(p.resolved, key=lambda r: r.resolved or r.created, reverse=True)[:RESOLVED_SHOWN]:
-            lines.append(f"  - resolved {row.key} {row.title[:80]} ({_day(local(row.resolved).date())})")
+            lines.append(f"  - resolved {links.issue(row.key)} {row.title[:80]} ({_day(local(row.resolved).date())})")
         if len(p.resolved) > RESOLVED_SHOWN:
             lines.append(f"  - and {len(p.resolved) - RESOLVED_SHOWN} more resolved")
     if quiet:
-        lines.append(f"- No activity in the period: {', '.join(f'{p.key} ({len(p.issues)})' for p in quiet)}")
+        lines.append(f"- No activity in the period: {', '.join(f'{links.project(p.key)} ({len(p.issues)})' for p in quiet)}")
 
     # ---- effort against the day, per person
     days = _expected_days(summary, working_days, non_working_dates)
@@ -390,10 +458,10 @@ def render_activity(
             gap = f" ({_hours(total - expected)} over)"
         where = sorted(((proj, m) for (n, proj), m in logged.items() if n == name and m), key=lambda x: (-x[1], x[0]))
         if where:
-            detail = ": " + ", ".join(f"{proj} {_hours(m)}" for proj, m in where)
+            detail = ": " + ", ".join(f"{links.project(proj)} {_hours(m)}" for proj, m in where)
         elif busy_in:
             n_changes = sum(activity[(name, proj)] for proj in busy_in)
-            detail = f". Active in {', '.join(busy_in)} ({_plural(n_changes, 'change')} and comments) but no effort logged"
+            detail = f". Active in {', '.join(links.project(x) for x in busy_in)} ({_plural(n_changes, 'change')} and comments) but no effort logged"
         else:
             detail = ""
         lines.append(f"- **{name}**: {_hours(total) if total else '0m'} logged of {_hours(expected)} expected{gap}{detail}")
@@ -404,7 +472,11 @@ def render_activity(
         lines.append("- Nobody logged time in this period.")
         last = summary.last_time_logged
         if last:
-            lines.append(f"- The most recent time logged on any visible project was on {_day(last.work_date)} {last.work_date.year} ({last.project_key}).")
+            when = f"{_day(last.work_date)} {last.work_date.year}"
+            if last.ref.startswith(("http://", "https://")):
+                when = f"[{when}]({last.ref})"
+            where = f" ({links.project(last.project_key)})" if last.project_key else ""
+            lines.append(f"- The most recent time logged on any visible project was on {when}{where}.")
     else:
         by_key: dict[tuple[str, str], list[WorkEntry]] = defaultdict(list)
         for e in summary.time_entries:
@@ -414,5 +486,6 @@ def render_activity(
             for e in entries:
                 per_day[e.work_date] += e.minutes
             days = " · ".join(f"{_day(d)} {_hours(m)}" for d, m in sorted(per_day.items()))
-            lines.append(f"- **{name}** in {proj}: {_hours(sum(e.minutes for e in entries))} on {_plural(len({e.task_key for e in entries}), 'issue')} ({days})")
+            issues_logged = links.issues(_plural(len({e.task_key for e in entries}), "issue"), {e.task_key for e in entries})
+            lines.append(f"- **{name}** in {links.project(proj) if proj != '?' else proj}: {_hours(sum(e.minutes for e in entries))} on {issues_logged} ({days})")
     return "\n".join(lines) + "\n"

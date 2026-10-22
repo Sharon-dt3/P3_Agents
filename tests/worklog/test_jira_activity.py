@@ -9,7 +9,8 @@ import pytest
 
 from worklog import jira_activity
 from worklog.http import HttpClient
-from worklog.jira_activity import JiraActivityReader, render_activity
+from worklog.jira_activity import JiraActivityReader
+from worklog.jira_activity import render_activity as render_linked
 from worklog.sources import SourceError
 from worklog.sources.jira import JiraSettings
 
@@ -107,6 +108,15 @@ class FakeJira:
                     return httpx.Response(200, json={"key": i["key"], "fields": {"summary": i["title"], "project": {"key": i["project"]}}})
             return httpx.Response(404, json={})
         return httpx.Response(404, json={})
+
+
+def plain(text: str) -> str:
+    """The report as it reads with its links taken away, so the wording is tested apart from the addresses."""
+    return re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+
+
+def render_activity(*args, **kwargs):
+    return plain(render_linked(*args, **kwargs))
 
 
 def read(fake, first=MON, last=THU, only=()):
@@ -509,3 +519,229 @@ def test_the_projects_own_working_days_and_daily_hours_are_used():
 
 def test_nobody_active_and_nobody_logging_is_stated_not_left_blank():
     assert "- Nobody was active in Jira, and nobody logged time." in _day(FakeJira([issue("RSA-1")]))
+
+
+# ---- permalinks: every project, issue and count opens what it names in Jira
+
+
+def linked(fake, **kw):
+    return render_linked(read(fake, **kw))
+
+
+def links_in(text):
+    """(visible text, address) of every link in the report."""
+    return re.findall(r"\[([^\]]+)\]\((https?://[^)]*)\)", text)
+
+
+def jql_of(address):
+    from urllib.parse import parse_qs, urlsplit
+
+    return parse_qs(urlsplit(address).query)["jql"][0]
+
+
+def link_for(text, shown):
+    found = [address for label, address in links_in(text) if label == shown]
+    assert found, f"no link is shown as {shown!r} in:\n{text}"
+    return found[0]
+
+
+def two_people_fake():
+    return FakeJira(
+        [
+            issue(
+                "RSA-2",
+                title="Second",
+                histories=[
+                    change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"))
+                ],
+            ),
+            issue(
+                "RSA-10",
+                title="Tenth",
+                histories=[change(stamp(22, "10:00"), "Vijai", ("Link", "", "x"))],
+            ),
+            issue(
+                "RSA-3",
+                title="Third",
+                category="done",
+                resolved=stamp(22, "12:00"),
+                histories=[
+                    change(stamp(22, "11:00"), "Bishmika", ("status", "To Do", "Done"))
+                ],
+            ),
+            issue("RSA-4", title="Open for Bishmika", assignee="Bishmika"),
+            issue(
+                "RSA-5",
+                title="Done for Bishmika",
+                assignee="Bishmika",
+                category="done",
+                resolved=stamp(2),
+            ),
+            issue("CNP-1", title="Quiet"),
+        ]
+    )
+
+
+def test_a_project_and_an_issue_key_open_their_page_in_jira():
+    text = linked(two_people_fake())
+    assert link_for(text, "RSA") == f"{BASE}/browse/RSA"
+    assert link_for(text, "RSA-3") == f"{BASE}/browse/RSA-3"
+    assert link_for(text, "CNP") == f"{BASE}/browse/CNP"  # a quiet project too
+
+
+def test_a_persons_issue_count_opens_exactly_the_issues_they_changed_in_natural_key_order():
+    text = linked(two_people_fake())
+    today_vijai = next(
+        line for line in text.splitlines() if line.startswith("- **Vijai**")
+    )
+    address = links_in(today_vijai)[0][1]
+    assert links_in(today_vijai)[0][0] == "2 issues"
+    assert (
+        jql_of(address) == "key in (RSA-2,RSA-10) ORDER BY key ASC"
+    )  # RSA-2 before RSA-10, and not Bishmika's issue
+
+
+def test_a_persons_count_inside_a_project_opens_only_the_issues_that_person_changed():
+    text = linked(two_people_fake())
+    bishmika = next(
+        line for line in text.splitlines() if line.startswith("  - Bishmika: ")
+    )
+    assert jql_of(links_in(bishmika)[0][1]) == "key in (RSA-3) ORDER BY key ASC"
+
+
+def test_the_status_counts_open_a_search_for_that_project_and_status_and_a_zero_has_no_link():
+    text = linked(two_people_fake())
+    assert jql_of(link_for(text, "5 issues")) == "project = RSA"
+    assert (
+        jql_of(link_for(text, "3 to do"))
+        == 'project = RSA AND statusCategory = "To Do"'
+    )
+    assert (
+        jql_of(link_for(text, "2 done")) == 'project = RSA AND statusCategory = "Done"'
+    )
+    assert "0 in progress" in text and "[0 in progress]" not in text
+
+
+def test_created_resolved_and_touched_open_exactly_those_issues():
+    text = linked(two_people_fake())
+    assert jql_of(link_for(text, "1 resolved")) == "key in (RSA-3) ORDER BY key ASC"
+    assert (
+        jql_of(link_for(text, "3 touched"))
+        == "key in (RSA-2,RSA-3,RSA-10) ORDER BY key ASC"
+    )
+
+
+def test_the_open_issues_assigned_to_someone_open_only_their_open_ones():
+    text = linked(two_people_fake())
+    assert (
+        jql_of(link_for(text, "1 open issue")) == "key in (RSA-4) ORDER BY key ASC"
+    )  # RSA-5 is done
+
+
+def test_status_changes_and_resolved_issues_link_their_keys():
+    text = linked(two_people_fake())
+    moves = [
+        line
+        for line in text.splitlines()
+        if "To Do → Done" in line or line.startswith("  - resolved")
+    ]
+    assert moves and all(f"[RSA-3]({BASE}/browse/RSA-3)" in line for line in moves)
+
+
+def test_a_list_too_long_for_a_link_is_left_as_plain_text_and_never_cut_short():
+    many = [
+        issue(
+            f"RSA-{n}",
+            histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"))],
+        )
+        for n in range(1, jira_activity.MAX_LINK_KEYS + 2)
+    ]
+    text = linked(FakeJira(many))
+    line = next(line for line in text.splitlines() if line.startswith("- **Vijai**"))
+    assert f"{jira_activity.MAX_LINK_KEYS + 1} issues" in line
+    assert all(
+        label != f"{jira_activity.MAX_LINK_KEYS + 1} issues"
+        for label, _ in links_in(line)
+    )
+    assert link_for(text, "RSA")  # the project still links
+
+
+def test_exactly_the_most_keys_a_link_allows_is_still_linked():
+    many = [
+        issue(
+            f"RSA-{n}",
+            histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"))],
+        )
+        for n in range(1, jira_activity.MAX_LINK_KEYS + 1)
+    ]
+    text = linked(FakeJira(many))
+    line = next(line for line in text.splitlines() if line.startswith("- **Vijai**"))
+    assert f"{jira_activity.MAX_LINK_KEYS} issues" in [
+        label for label, _ in links_in(line)
+    ]
+
+
+def test_time_logged_links_its_project_and_its_issues_and_effort_lines_link_the_project():
+    target = issue("CNP-1", title="Design")
+    other = issue("CNP-2", title="Build")
+    fake = FakeJira(
+        [target, other],
+        worklogs=[
+            worklog_for(target, 1, day=20, seconds=7200),
+            worklog_for(other, 2, day=21, seconds=3600),
+        ],
+    )
+    text = linked(fake)
+    time_line = next(
+        line for line in text.splitlines() if line.startswith("- **Worker One** in ")
+    )
+    assert f"[CNP]({BASE}/browse/CNP)" in time_line
+    assert (
+        jql_of(link_for(time_line, "2 issues"))
+        == "key in (CNP-1,CNP-2) ORDER BY key ASC"
+    )
+    effort = next(line for line in text.splitlines() if "logged of" in line)
+    assert f"[CNP]({BASE}/browse/CNP) " in effort
+
+
+def test_the_most_recent_time_logged_links_to_that_worklog():
+    target = issue("CNP-1", title="Design")
+    fake = FakeJira([target], worklogs=[worklog_for(target, 1, day=10, seconds=3600)])
+    text = linked(fake, first=MON, last=THU)
+    address = link_for(text, "Sat 10 Oct 2026")
+    assert address.startswith(f"{BASE}/browse/CNP-1") and "focusedWorklogId=" in address
+    assert f"[CNP]({BASE}/browse/CNP)" in text
+
+
+def test_every_link_in_the_report_stays_on_the_jira_site():
+    target = issue("CNP-1", title="Design")
+    fake = FakeJira(
+        two_people_fake().issues + [target], worklogs=[worklog_for(target, 1, day=20)]
+    )
+    text = linked(fake)
+    addresses = [address for _, address in links_in(text)]
+    assert addresses and all(address.startswith(BASE + "/") for address in addresses)
+    assert "(http" not in plain(
+        text
+    )  # taking the links away leaves no address behind in the wording
+
+
+def test_a_report_with_nothing_to_link_has_no_links_in_its_wording():
+    text = linked(FakeJira([issue("RSA-1")]))
+    assert plain(text).count("](") == 0
+
+
+def test_a_report_over_the_message_budget_gives_up_its_longest_links_first_and_keeps_the_short_ones(monkeypatch):
+    fake = two_people_fake()
+    full = linked(fake)
+    assert "key%20in" in full  # with room, the lists of issues are linked
+    monkeypatch.setattr(jira_activity, "MESSAGE_BUDGET", len(full) - 1)
+    smaller = linked(fake)
+    assert len(smaller) < len(full)
+    assert plain(smaller) == plain(full)  # only addresses went; no wording was cut
+    assert f"[RSA]({BASE}/browse/RSA)" in smaller and "statusCategory" in smaller  # the short links stay
+
+
+def test_a_report_within_the_budget_keeps_every_link(monkeypatch):
+    monkeypatch.setattr(jira_activity, "MESSAGE_BUDGET", 10**6)
+    assert "key%20in" in linked(two_people_fake())

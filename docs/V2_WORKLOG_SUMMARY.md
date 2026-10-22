@@ -177,6 +177,11 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
   fresh report is sent. If anything else changed (someone changed something since you opened it), **nothing is sent**: the waiting report is replaced by the fresh one and you approve it
   again. If Jira cannot be read, nothing is sent and the report stays waiting. Untick "Re-read Jira when I approve" on the dashboard (or use `worklog_approve.py approve ID --no-refresh`)
   to send the version prepared earlier. Only a report still waiting is refreshed; an approved report whose send failed is retried exactly as approved. Work-record reports are not refreshed.
+* **Every project, issue and count is a link into Jira** (daily and weekly). A project key opens the project; an issue key opens the issue; a count opens a search for exactly the issues it
+  counts: "61 issues" lists those 61 by key, "87 to do" is the project's issues in the To Do status category, "5 open issues" are that person's open ones. The most recent time logged opens
+  that worklog. Links only open pages; nothing is changed in Jira. A count over 100 issues stays plain text rather than a link that would show a different list. A Teams message holds about 28 KB,
+  so a report over 20,000 characters is made again with shorter lists behind its counts (25 issues, then none): the wording is never cut, and the short links (projects, single issues, status
+  counts) always stay.
 * **Try it without the schedule:** `uv run python scripts/jira_activity_report.py` prints and saves it (read-only). `run_worklog_worker.py --once --project jira-activity --kind daily --date <day>`
   makes the proposal exactly as the schedule would.
 * **Limits:** "progress" is the status each issue is in and what moved, not how finished anything is. It sees only what the account can see. A large count (for example hundreds of changes) can be
