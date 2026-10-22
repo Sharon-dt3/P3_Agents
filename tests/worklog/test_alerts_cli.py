@@ -129,3 +129,19 @@ def test_in_shadow_mode_an_alert_never_goes_to_the_reports_shadow_file_even_with
     assert "has not run" in (tmp_path / ALERT_FILE).read_text(encoding="utf-8")
     shadow = tmp_path / "data" / "logs" / "worklog_shadow.log"
     assert not shadow.exists() or "has not run" not in shadow.read_text(encoding="utf-8")
+
+
+def test_in_teams_mode_the_start_up_line_only_promises_a_post_to_projects_that_have_an_alerts_channel(tmp_path, monkeypatch):
+    mock_project(tmp_path)
+    monkeypatch.setenv("TEAMS_PUBLISHER_MODE", "mock")  # the mock publisher is not Power Automate, so the real one is refused; this test only needs the wording
+    from worklog import cli
+
+    class Quiet:
+        def post_channel_message(self, channel_id, content):
+            return "ok"
+
+    monkeypatch.setattr(cli, "build_publisher", lambda kind, shadow_path: Quiet())
+    code, text = run(tmp_path, TUE_EVENING, "--publisher", "teams")
+    assert code == 0
+    assert "and posted to the alerts channel of each project that has one" in text
+    assert "each project's alerts channel" not in text

@@ -148,7 +148,7 @@ def main(
             print_fn("Catch-up: nothing was missed.")
     for outcome in worker.check_health():
         print_fn(_describe(outcome))
-    print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to each project's alerts channel" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
+    print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to the alerts channel of each project that has one" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
     scheduler = worker.scheduler()
     scheduler.start()
     print_fn("Worker running. Ctrl-C to stop.")
