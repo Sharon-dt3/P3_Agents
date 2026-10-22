@@ -85,6 +85,10 @@ def test_an_activity_report_needs_no_people_no_sources_and_no_project_keys():
     assert (c.report, c.sources, c.jira.project_keys, c.people) == ("jira_activity", ("jira",), (), ())
 
 
+def test_an_empty_list_of_project_keys_also_means_every_project():
+    assert config(jira={"base_url": BASE, "project_keys": []}).jira.project_keys == ()
+
+
 def test_an_activity_report_can_be_limited_to_some_projects():
     assert config(jira={"base_url": BASE, "project_keys": ["RSA", "BA"]}).jira.project_keys == ("RSA", "BA")
 
