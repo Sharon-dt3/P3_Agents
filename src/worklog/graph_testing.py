@@ -30,6 +30,7 @@ class FakeTenant:
         self.fail: dict[str, int] = {}  # a fragment of a path -> the status to answer with
         self.redirect = True
         self.no_drive: set[str] = set()
+        self.download_status: int | None = None  # make the pre-authorised download address answer with this status
 
     def add_file(self, email: str, name: str, data: bytes, *, folder: str = "", modified: str = "2026-10-20T10:00:00Z", size: int | None = None, item_id: str | None = None) -> str:
         item_id = item_id or f"{email}-{name}"
@@ -52,6 +53,8 @@ class FakeTenant:
         if request.url.host == "download.example.invalid":
             if "authorization" in request.headers:
                 return httpx.Response(400, json={"error": "the app's token must not be sent to a download address"})
+            if self.download_status:
+                return httpx.Response(self.download_status)
             item_id = unquote(request.url.path.rsplit("/", 1)[1])
             return httpx.Response(200, content=self.content[item_id])
         assert request.url.host == "graph.microsoft.com", url

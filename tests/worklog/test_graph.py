@@ -244,3 +244,13 @@ def test_nothing_but_reads_is_ever_sent_to_graph():
     client.download(file)
     assert {r.method for r in tenant.graph_calls} == {"GET"}
     assert [r.method for r in tenant.requests if r.url.host == "login.microsoftonline.com"] == ["POST"]
+
+
+def test_a_download_address_that_answers_with_an_error_is_an_error_not_empty_data():
+    tenant = FakeTenant()
+    tenant.add_file(ANN, "Timesheet_2026.xlsx", b"x", folder="Timesheets")
+    client, _ = build(tenant)
+    [file] = client.timesheets(ANN, folder="Timesheets", name_pattern=PATTERN)
+    tenant.download_status = 500
+    with pytest.raises(GraphError, match=r"the download failed \(HTTP 500\)"):
+        client.download(file)
