@@ -36,9 +36,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from spine.config.calendar import WEEKDAY_NAMES, is_working_day
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
-from worklog import activity_job, job
+from worklog import activity_job, job, timesheet_job
 from worklog import alerts as alerting
-from worklog.config import JIRA_ACTIVITY, ProjectConfig
+from worklog.config import JIRA_ACTIVITY, TIMESHEET_ACTIVITY, ProjectConfig
 from worklog.job import JobResult, Publisher
 from worklog.sources.base import WorkRecordSource
 
@@ -156,8 +156,9 @@ class Worker:
             result = JobResult(project_id, day.isoformat(), job.FAILED, f"cannot run, nothing was posted: {runtime.problem}")
         else:
             try:
-                if config.report == JIRA_ACTIVITY:
-                    run = activity_job.run_activity_daily if kind == DAILY else activity_job.run_activity_weekly
+                if config.report in (JIRA_ACTIVITY, TIMESHEET_ACTIVITY):
+                    jobs = (activity_job.run_activity_daily, activity_job.run_activity_weekly) if config.report == JIRA_ACTIVITY else (timesheet_job.run_timesheet_daily, timesheet_job.run_timesheet_weekly)
+                    run = jobs[0] if kind == DAILY else jobs[1]
                     result = run(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve, now=self._now())
                 elif kind == DAILY:
                     result = job.run_daily_report(
@@ -289,7 +290,10 @@ class Worker:
             c = rt.config
             state = "sources ready" if rt.source is not None else f"CANNOT START: {rt.problem}"
             lines.append(f"{c.project_id} ({c.timezone}): {state}")
-            if c.report == JIRA_ACTIVITY:
+            if c.report == TIMESHEET_ACTIVITY and c.timesheets is not None:
+                where = f"the OneDrive of {len(c.timesheets.graph.people)} people" if c.timesheets.graph else f"the folder {c.timesheets.local_folder}"
+                lines.append(f"  Timesheet activity report from {where}: daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}")
+            elif c.report == JIRA_ACTIVITY:
                 scope = f"projects {', '.join(c.jira.project_keys)}" if c.jira and c.jira.project_keys else "every project the Jira account can see"
                 lines.append(f"  Jira activity report for {scope}: daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}")
             elif c.report_for == "previous_day":

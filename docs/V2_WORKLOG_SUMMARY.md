@@ -182,6 +182,40 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
 * **Limits:** "progress" is the status each issue is in and what moved, not how finished anything is. It sees only what the account can see. A large count (for example hundreds of changes) can be
   bulk edits, since it counts changes, not effort.
 
+## The timesheet activity report (everyone's Excel timesheets, daily and weekly)
+
+The Jira activity report shows what happened in Jira. This one shows what people **recorded in their Excel timesheets**, which is where DT3's hours are. It is a project file with
+`report: timesheet_activity` (see `config/projects/timesheet-activity.yaml.example`), so it has the same schedule, approvers, channel, alerts, approval dashboard and refresh at
+approval as the other reports.
+
+* **What it says**, for the day (daily) or Monday through the report day (weekly): for each person the hours logged against the expected day, split by project; each task (the PBI), how
+  long, and what they wrote; a day-by-day line in the weekly; hours by project; which tasks are done in Jira; people with no rows or no timesheet; rows with no PBI; and any file or
+  row that could not be read (the report is then marked **Incomplete** and is never posted without a person).
+* **The project comes from the PBI.** The timesheet has no project column. A PBI that is a Jira ticket (RSA-42) is looked up in Jira, which says its title, its project and whether it is
+  done. A key Jira does not know (a typo, or `PBI-48213`) is shown under "no project", never as a made-up project. A layout that does have a project column uses it. If the PBI is a plain
+  number, there is no project.
+* **Where the timesheets come from is one setting.** `timesheets: folder:` reads a folder on this machine (how it runs today, on one person's file). `timesheets: graph:` reads **each
+  person's OneDrive through Microsoft Graph**, signed in as the app itself.
+* **Nothing is guessed:** hours are as typed; "recorded", never "worked"; leave is not known, so a person on leave shows as short; a person whose timesheet is not found is named, not
+  counted as having recorded nothing.
+
+### Turning on OneDrive (when the permission is granted)
+
+The app registration "DT3 Work-Record Summary Agent" needs the Microsoft Graph **Application** permission **`Files.Read.All`**, with admin consent. It reads `/users/{email}/drive`, which is why
+the people are listed by email: the app is not given the permission to list users. Steps, none of which needs code:
+
+1. Create a client secret on the app (Certificates & secrets) and put the three values in `.env`: `GRAPH_APP_CLIENT_ID`, `GRAPH_APP_CLIENT_SECRET`, and `GRAPH_APP_TENANT_ID` (or leave it empty: it
+   falls back to `AZURE_TENANT_ID`). Never paste them into chat.
+2. In the project file replace `folder:` with a `graph:` block that lists the emails (and the folder inside each OneDrive that holds the timesheet, or leave the folder out to search the whole
+   OneDrive for files named like a timesheet).
+3. Run the check, which goes step by step and prints counts only: `uv run python scripts/worklog_check_graph.py`. It says whether the secrets are set, whether the app can sign in, and for
+   each person whether their OneDrive opens, how many timesheets match, and how many rows and hours it read.
+4. Preview the report: `uv run python scripts/timesheet_activity_report.py`. Restart the worker.
+
+**Status:** the OneDrive part is written against Microsoft Graph's documented shapes and tested against a simulated Microsoft tenant. It has **not** been run against DT3's tenant, because the
+permission has not been granted. The assumptions that could be wrong are listed in `src/worklog/graph.py`, and the check script confirms each one the first time it runs. The folder source, the
+reading of a real timesheet, and the Jira lookup of real tickets have all been run for real.
+
 ## Excel timesheets (tried on a real one)
 
 The Excel reader has been run on one real DT3 employee timesheet: the monthly timesheet, one sheet per month, with the employee's name in cell D2, a header block

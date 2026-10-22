@@ -32,6 +32,8 @@ DAILY_TYPE = "worklog_daily_publish"
 WEEKLY_TYPE = "worklog_weekly_publish"
 ACTIVITY_DAILY_TYPE = "jira_activity_daily_publish"
 ACTIVITY_WEEKLY_TYPE = "jira_activity_weekly_publish"
+TIMESHEET_DAILY_TYPE = "timesheet_activity_daily_publish"
+TIMESHEET_WEEKLY_TYPE = "timesheet_activity_weekly_publish"
 AUTO_APPROVE_APPROVER_ID = "system:auto-approve"
 
 PUBLISHED = "published"

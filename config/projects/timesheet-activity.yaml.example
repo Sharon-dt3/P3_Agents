@@ -1,0 +1,37 @@
+# A timesheet activity report: what people recorded in their Excel timesheets each day and each week (hours per day against the day, by person, by project and PBI, how long,
+# what they wrote, and which tasks are done in Jira). Copy it to a file ending in .yaml in your projects folder (this name ends in .example so the worker does not load it).
+# It is read-only, needs no people list in the usual sense, and is approved by a person before anything is posted unless publish.require_approval is false.
+project_id: timesheet-activity
+display_name: Timesheet activity
+report: timesheet_activity
+timezone: Asia/Colombo
+working_days: [Mon, Tue, Wed, Thu, Fri]
+expected_hours_per_day: 8
+
+timesheets:
+  template: config/timesheets/monthly-employee-timesheet.yaml   # how to read one person's sheet (where the name, the header and the columns are)
+  # name_pattern: '(?i)timesheet.*\.xlsx$'                      # which file names are timesheets
+
+  # EITHER read a folder of .xlsx files on this machine (to try it, or until OneDrive is connected):
+  folder: data/samples
+
+  # OR read each person's OneDrive through Microsoft Graph, signed in as the app (needs Files.Read.All, Application, with admin consent):
+  # graph:
+  #   people:                                     # the sign-in names (emails) whose OneDrive holds a timesheet. The app cannot list users, so this list is needed.
+  #     - ann@yourcompany.com
+  #     - {email: bob@yourcompany.com, name: Bob B}   # a name is only for showing someone whose sheet cannot be read
+  #   folder: Timesheets                          # a folder inside each OneDrive; leave out to search the whole OneDrive for files matching name_pattern
+
+# The PBI column is a Jira ticket (RSA-42): Jira says its title, its project and whether it is done. Leave this out to skip the lookup.
+jira:
+  base_url: https://yourcompany.atlassian.net
+
+schedule:
+  daily_report_time: "18:00"       # after people have had the day to fill in their timesheets
+  weekly_report_day: Fri
+  weekly_report_time: "18:15"
+
+publish:
+  target_channel_id: "19:...@thread.tacv2"
+  approvers: [you@yourcompany.com]
+  # require_approval: false          # true by default: a person approves each report. false posts each as soon as it is made

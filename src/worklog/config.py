@@ -17,11 +17,18 @@ from spine.config.calendar import WEEKDAY_NAMES
 
 from worklog.sources.azure_devops import AzureDevOpsSettings
 from worklog.sources.jira import JiraSettings
+from worklog.timesheet_settings import (
+    DEFAULT_NAME_PATTERN,
+    GraphPerson,
+    GraphSettings,
+    TimesheetSettings,
+)
 
 DEFAULT_EXPECTED_MINUTES = 480
 KNOWN_SOURCES = ("jira", "azure_devops", "excel", "mock")
-WORK_RECORDS, JIRA_ACTIVITY = "work_records", "jira_activity"
-REPORTS = (WORK_RECORDS, JIRA_ACTIVITY)
+WORK_RECORDS, JIRA_ACTIVITY, TIMESHEET_ACTIVITY = "work_records", "jira_activity", "timesheet_activity"
+REPORTS = (WORK_RECORDS, JIRA_ACTIVITY, TIMESHEET_ACTIVITY)
+WHOLE_ORGANISATION_REPORTS = (JIRA_ACTIVITY, TIMESHEET_ACTIVITY)  # reports that read many people at once, so the file needs no people list
 
 
 class ConfigError(ValueError):
@@ -65,6 +72,7 @@ class ProjectConfig:
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
     require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
     require_approval: bool = True  # false: every report is approved automatically and posted as soon as it is made (never for a report that is incomplete or more than 6 hours late)
+    timesheets: TimesheetSettings | None = None  # where a timesheet activity report finds the timesheets
     report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity: what happened in Jira (who changed what, progress, time logged)
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
@@ -247,6 +255,61 @@ def _parse_alerts(raw, where: str) -> tuple[str | None, int, int]:
     return channel, minutes if minutes is not None else 120, hours if hours is not None else 24
 
 
+def _parse_timesheets(raw, where: str, has_jira: bool) -> TimesheetSettings | None:
+    """The `timesheets` section of a timesheet activity report."""
+    import re
+
+    where = f"{where} timesheets"
+    section = _mapping(raw, where) if raw is not None else {}
+    unknown = sorted(set(section) - {"template", "name_pattern", "folder", "graph", "jira_lookup"})
+    if unknown:
+        raise ConfigError(f"{where}: unknown setting {', '.join(map(repr, unknown))}; the settings are template, name_pattern, folder, graph and jira_lookup")
+    template = _string(section, "template", where)
+    if template is None:
+        raise ConfigError(f"{where}: 'template' is required: the layout file in config/timesheets/ that says how to read a timesheet")
+    pattern = _string(section, "name_pattern", where, DEFAULT_NAME_PATTERN)
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise ConfigError(f"{where}: 'name_pattern' is not a valid pattern: {exc}") from None
+    folder = _string(section, "folder", where)
+    graph_raw = section.get("graph")
+    if (folder is None) == (graph_raw is None):
+        raise ConfigError(f"{where}: give exactly one of 'folder' (timesheets in a folder on this machine) or 'graph' (each person's OneDrive)")
+    lookup = section.get("jira_lookup")
+    if lookup is not None and not isinstance(lookup, bool):
+        raise ConfigError(f"{where}: 'jira_lookup' must be true or false, got {lookup!r}")
+    if lookup is True and not has_jira:
+        raise ConfigError(f"{where}: 'jira_lookup: true' needs a 'jira' section with the base_url, to look the PBIs up in")
+    graph = _parse_graph(graph_raw, where) if graph_raw is not None else None
+    return TimesheetSettings(template=template, name_pattern=pattern, local_folder=folder, graph=graph, jira_lookup=True if lookup is None else lookup)
+
+
+def _parse_graph(raw, where: str) -> GraphSettings:
+    where = f"{where} graph"
+    section = _mapping(raw, where)
+    unknown = sorted(set(section) - {"people", "folder", "search_text", "tenant_id_secret", "client_id_secret", "client_secret_secret"})
+    if unknown:
+        raise ConfigError(f"{where}: unknown setting {', '.join(map(repr, unknown))}")
+    raw_people = section.get("people")
+    if not isinstance(raw_people, list) or not raw_people:
+        raise ConfigError(f"{where}: 'people' must list the sign-in names (emails) whose OneDrive holds a timesheet")
+    people: list[GraphPerson] = []
+    for item in raw_people:
+        email, name = (item, None) if isinstance(item, str) else (str(_require(item, "email", where)), item.get("name")) if isinstance(item, dict) else (None, None)
+        if not email or "@" not in email or email != email.strip():
+            raise ConfigError(f"{where}: {item!r} is not a sign-in name like ann@yourcompany.com")
+        if any(p.email.casefold() == email.casefold() for p in people):
+            raise ConfigError(f"{where}: {email} is listed twice")
+        people.append(GraphPerson(email.strip(), str(name).strip() if name else None))
+    options = {}
+    for key in ("folder", "search_text", "tenant_id_secret", "client_id_secret", "client_secret_secret"):
+        value = _string(section, key, where)
+        if value is not None:
+            options[key] = value
+    return GraphSettings(people=tuple(people), **options)
+
+
 def _parse_jira(raw, where: str, timezone: str, *, keys_optional: bool = False) -> JiraSettings | None:
     if raw is None:
         return None
@@ -342,11 +405,13 @@ def parse_project_config(data: dict) -> ProjectConfig:
     report = str(data.get("report", WORK_RECORDS))
     if report not in REPORTS:
         raise ConfigError(f"{where}: 'report' must be one of {', '.join(REPORTS)}, got {report!r}")
-    sources = tuple(data.get("sources") or ((("jira",)) if report == JIRA_ACTIVITY else ()))
+    implied = {JIRA_ACTIVITY: ("jira",), TIMESHEET_ACTIVITY: ("excel",)}.get(report, ())
+    sources = tuple(data.get("sources") or implied)
     if not sources:
         raise ConfigError(f"{where}: 'sources' must list at least one of {', '.join(KNOWN_SOURCES)}")
-    if report == JIRA_ACTIVITY and sources != ("jira",):
-        raise ConfigError(f"{where}: a jira_activity report reads Jira only, so 'sources' must be [jira] (or left out)")
+    if report in (JIRA_ACTIVITY, TIMESHEET_ACTIVITY) and sources != implied:
+        only = "Jira" if report == JIRA_ACTIVITY else "Excel timesheets"
+        raise ConfigError(f"{where}: a {report} report reads {only} only, so 'sources' must be {list(implied)} (or left out)")
     bad_sources = [s for s in sources if s not in KNOWN_SOURCES]
     if bad_sources:
         raise ConfigError(f"{where}: unknown source {bad_sources}; known sources are {', '.join(KNOWN_SOURCES)}")
@@ -360,7 +425,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
     owners: dict[tuple[str, str], str] = {}
     seen_ids: set[str] = set()
     raw_people = data.get("people") or []
-    if not raw_people and report == WORK_RECORDS:
+    if not raw_people and report not in WHOLE_ORGANISATION_REPORTS:
         raise ConfigError(f"{where}: 'people' must list everyone the report is about")
     for raw in raw_people:
         person_id = str(_require(raw, "person_id", f"{where} person"))
@@ -428,7 +493,8 @@ def parse_project_config(data: dict) -> ProjectConfig:
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
         approvers=_parse_approvers(publish.get("approvers"), where),
         require_approval=_parse_require_approval(publish, where),
-        jira=_parse_jira(data.get("jira"), where, timezone, keys_optional=report == JIRA_ACTIVITY),
+        jira=_parse_jira(data.get("jira"), where, timezone, keys_optional=report in WHOLE_ORGANISATION_REPORTS),
+        timesheets=_parse_timesheets(data.get("timesheets"), where, data.get("jira") is not None) if report == TIMESHEET_ACTIVITY else None,
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),

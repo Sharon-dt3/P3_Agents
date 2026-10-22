@@ -36,11 +36,13 @@ from worklog.job import (
     ACTIVITY_DAILY_TYPE,
     ACTIVITY_WEEKLY_TYPE,
     DAILY_TYPE,
+    TIMESHEET_DAILY_TYPE,
+    TIMESHEET_WEEKLY_TYPE,
     WEEKLY_TYPE,
 )
 from worklog.wiring import load_projects
 
-REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE, ACTIVITY_DAILY_TYPE, ACTIVITY_WEEKLY_TYPE)
+REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE, ACTIVITY_DAILY_TYPE, ACTIVITY_WEEKLY_TYPE, TIMESHEET_DAILY_TYPE, TIMESHEET_WEEKLY_TYPE)
 SENT = "sent"
 REJECTED_OUTCOME = "rejected"
 REFUSED = "refused"
@@ -79,7 +81,7 @@ def _summary(p: Proposal) -> ReportSummary:
     return ReportSummary(
         p.id,
         str(p.payload.get("project_id", "")),
-        "daily" if p.type in (DAILY_TYPE, ACTIVITY_DAILY_TYPE) else "weekly",
+        "daily" if p.type in (DAILY_TYPE, ACTIVITY_DAILY_TYPE, TIMESHEET_DAILY_TYPE) else "weekly",
         str(p.payload.get("date", "")),
         p.status,
         bool(p.payload.get("incomplete", False)),
@@ -186,7 +188,10 @@ def _refresh(proposal: Proposal, refresher: Callable[[Proposal], object | None],
         return ActionResult(proposal.id, REFRESH_FAILED, f"could not re-read Jira, so nothing was sent: {scrub(str(exc))}. Try again, or send the version prepared earlier.")
     if fresh is None:
         return proposal
-    store.refresh_payload(proposal.id, payload={**proposal.payload, "content": fresh.content}, source_refs=fresh.refs)
+    payload = {**proposal.payload, "content": fresh.content}
+    if fresh.incomplete is not None:
+        payload["incomplete"] = fresh.incomplete
+    store.refresh_payload(proposal.id, payload=payload, source_refs=fresh.refs)
     write_audit(db_path, actor=approver_id, action="proposal.refreshed", entity_id=proposal.id, details={"changed": fresh.changed})
     if fresh.changed:
         return ActionResult(proposal.id, REFRESHED, "Jira changed since this report was prepared. It has been updated; read it and approve again to send it.")

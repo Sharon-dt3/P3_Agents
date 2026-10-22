@@ -270,7 +270,7 @@ def test_the_command_exits_1_and_says_why_when_jira_changed(env, monkeypatch):
     jira = Jira()
     pid = prepare(env[1], jira)
     jira.who.append("Esandu")
-    monkeypatch.setattr(cli_module, "make_activity_refresher", lambda projects_dir, secrets: refresher(env, jira))
+    monkeypatch.setattr(cli_module, "make_activity_refresher", lambda projects_dir, secrets, base_dir=None: refresher(env, jira))
     out: list[str] = []
     code = cli_module.main(["--db", "w.db", "--projects-dir", "projects", "--as", APPROVER, "approve", pid[:8]], base_dir=env[0], print_fn=out.append)
     assert code == 1 and "refreshed: Jira changed since this report was prepared" in "\n".join(out)
@@ -297,7 +297,7 @@ def page_env(env, monkeypatch):
 def patch_refresher(monkeypatch, env, jira):
     from worklog import refresh
 
-    monkeypatch.setattr(refresh, "make_activity_refresher", lambda projects_dir, secrets: refresher(env, jira))
+    monkeypatch.setattr(refresh, "make_activity_refresher", lambda projects_dir, secrets, base_dir=None: refresher(env, jira))
 
 
 def test_the_page_re_reads_jira_by_default_and_the_choice_is_in_the_sidebar(page_env):
@@ -342,3 +342,12 @@ def test_on_the_page_an_unreadable_jira_is_an_error_and_nothing_is_sent(page_env
     at.button(key=f"approve_{pid}").click().run()
     assert any("could not re-read Jira, so nothing was sent" in e.value for e in at.error)
     assert ProposalStore(page_env[1]).get(pid).status == PENDING and not (page_env[0] / "shadow.log").exists()
+
+
+def test_the_read_at_line_is_recognised_in_both_kinds_of_report_and_nothing_else_is_ignored():
+    jira = "**T**\n\nRead from digitalt3.atlassian.net at 17:30 (Asia/Colombo), today included. This is.\n\n- x"
+    sheets = "**T**\n\nRead 5 timesheets from OneDrive at 17:30 (Asia/Colombo), today included. This lists.\n\n- x"
+    for text in (jira, sheets):
+        assert same_substance(text, text.replace("17:30", "18:00"))
+        assert not same_substance(text, text.replace("- x", "- y"))
+    assert not same_substance("Read the room at 17:30 later\n- x", "Read the room at 18:00 later\n- x")  # an ordinary line that merely starts with Read is not the header

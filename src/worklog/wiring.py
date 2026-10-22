@@ -14,10 +14,12 @@ import httpx
 
 from worklog.config import (
     JIRA_ACTIVITY,
+    TIMESHEET_ACTIVITY,
     ConfigError,
     ProjectConfig,
     load_project_config,
 )
+from worklog.graph import GraphAuth, GraphClient
 from worklog.http import HttpClient
 from worklog.jira_activity import JiraActivityReader
 from worklog.secrets import MissingSecretError, SecretProvider
@@ -33,6 +35,12 @@ from worklog.sources import (
 )
 from worklog.sources.excel import ExcelTimesheetSource
 from worklog.sources.jira import JiraSettings
+from worklog.timesheet_activity import (
+    GraphLibrary,
+    JiraIssueLookup,
+    LocalLibrary,
+    TimesheetReader,
+)
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,8 @@ def build_sources(
         if config.jira is None:
             raise ConfigError(f"project {config.project_id}: a jira_activity report needs a 'jira' section with the base_url")
         return build_activity_reader(config.jira, secrets, transport=transport, **client_options)
+    if config.report == TIMESHEET_ACTIVITY:
+        return build_timesheet_reader(config, secrets, base_dir=base_dir, transport=transport, **client_options)
     base = Path(base_dir)
     parts: list[WorkRecordSource] = []
     for name in config.sources:
@@ -110,15 +120,58 @@ def build_sources(
     return parts[0] if len(parts) == 1 else CompositeSource(parts)
 
 
+def _jira_client(settings: JiraSettings, secrets: SecretProvider, transport: httpx.BaseTransport | None, client_options: dict[str, Any]) -> HttpClient:
+    if settings.auth_mode == "basic":
+        return HttpClient(settings.base_url, auth=(secrets.get(settings.email_secret), secrets.get(settings.token_secret)), transport=transport, **client_options)
+    if settings.auth_mode == "bearer":
+        return HttpClient(settings.base_url, headers={"Authorization": f"Bearer {secrets.get(settings.token_secret)}"}, transport=transport, **client_options)
+    raise ValueError(f"auth_mode must be basic or bearer, got {settings.auth_mode!r}")
+
+
 def build_activity_reader(settings: JiraSettings, secrets: SecretProvider, *, transport: httpx.BaseTransport | None = None, **client_options: Any) -> JiraActivityReader:
     """The reader for a Jira activity report. The same sign-in as the Jira worklog source; it only reads."""
-    if settings.auth_mode == "basic":
-        client = HttpClient(settings.base_url, auth=(secrets.get(settings.email_secret), secrets.get(settings.token_secret)), transport=transport, **client_options)
-    elif settings.auth_mode == "bearer":
-        client = HttpClient(settings.base_url, headers={"Authorization": f"Bearer {secrets.get(settings.token_secret)}"}, transport=transport, **client_options)
+    return JiraActivityReader(_jira_client(settings, secrets, transport, client_options), settings)
+
+
+def _app_secret(secrets: SecretProvider, name: str, fallback: str | None = None) -> str:
+    try:
+        return secrets.get(name)
+    except MissingSecretError:
+        if fallback is None:
+            raise
+        return secrets.get(fallback)
+
+
+def build_timesheet_reader(
+    config: ProjectConfig,
+    secrets: SecretProvider,
+    *,
+    base_dir: str | Path,
+    transport: httpx.BaseTransport | None = None,
+    **client_options: Any,
+) -> TimesheetReader:
+    """The reader for a timesheet activity report: each person's OneDrive through Microsoft Graph when the file has a graph section (the app's own sign-in, never a
+    person's), otherwise a folder on this machine. The Jira sign-in is used only to say what each PBI is."""
+    settings = config.timesheets
+    if settings is None:
+        raise ConfigError(f"project {config.project_id}: a timesheet_activity report needs a 'timesheets' section")
+    base = Path(base_dir)
+    template = load_template(_resolve(base, settings.template))
+    if settings.graph is not None:
+        graph = settings.graph
+        auth = GraphAuth(
+            _app_secret(secrets, graph.tenant_id_secret, "AZURE_TENANT_ID"),
+            secrets.get(graph.client_id_secret),
+            secrets.get(graph.client_secret_secret),
+            transport=transport,
+        )
+        library = GraphLibrary(GraphClient(auth, transport=transport, **client_options), graph, settings.name_pattern)
     else:
-        raise ValueError(f"auth_mode must be basic or bearer, got {settings.auth_mode!r}")
-    return JiraActivityReader(client, settings)
+        library = LocalLibrary(_resolve(base, settings.local_folder or ""), settings.name_pattern)
+    lookup = None
+    if config.jira is not None and settings.jira_lookup:
+        lookup = JiraIssueLookup(_jira_client(config.jira, secrets, transport, client_options), api_version=config.jira.api_version)
+    return TimesheetReader(library, template, timezone=config.timezone, issues=lookup)
 
 
 def try_build_sources(config: ProjectConfig, secrets: SecretProvider, *, base_dir: str | Path, **kwargs: Any) -> tuple[WorkRecordSource | None, str | None]:

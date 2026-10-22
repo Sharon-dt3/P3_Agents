@@ -113,7 +113,7 @@ def _decide(action: str, proposal_id: str, project_id: str, reason: str | None) 
                 from dotenv import load_dotenv
 
                 load_dotenv(_REPO_ROOT / ".env")  # the Jira sign-in, needed only to re-read Jira
-                refresher = refresh.make_activity_refresher(PROJECTS_DIR, EnvSecretProvider())
+                refresher = refresh.make_activity_refresher(PROJECTS_DIR, EnvSecretProvider(), base_dir=_REPO_ROOT)
             result = approval.approve_and_send(proposal_id, approver_id=approver, publisher=publisher, db_path=DB_PATH, allowed_approvers=allowed, refresher=refresher)
     except approval.ApprovalError as exc:
         st.session_state["flash"] = ("error", f"{proposal_id[:8]}: {exc}")

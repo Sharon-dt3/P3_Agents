@@ -15,6 +15,9 @@ a perfectly good date. A template that names a `weekday` column settles each suc
 weekday is used. If neither reading fits, or both do, or the day name is missing, the row is reported rather than guessed. Dates with a day above 12
 cannot be swapped and are used as read.
 
+A template may also name a `project` column, for layouts that say which project each row is for; a layout without one leaves the project to be worked out
+from the ticket (the PBI) elsewhere.
+
 Entries are identified by file, sheet and row, so reading the same file twice counts once. Each entry carries a short fingerprint of
 the file's contents (source_version), so a report can say which version of a timesheet it used.
 """
@@ -22,6 +25,7 @@ the file's contents (source_version), so a report can say which version of a tim
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
 from dataclasses import dataclass, field
@@ -257,6 +261,22 @@ class ExcelTimesheetSource:
             raise SourceError(f"cannot read {path.name}: {exc.strerror or exc}") from exc
         except Exception as exc:
             raise SourceError(f"{path.name} is not a readable .xlsx workbook: {exc}") from exc
+        return self._read_workbook(workbook, path.name, version, template, first_day, last_day, ref_url=None)
+
+    def read_bytes(
+        self, name: str, data: bytes, template: TimesheetTemplate, first_day: date, last_day: date, *, ref_url: str | None = None
+    ) -> tuple[list[WorkEntry], list[SourceProblem]]:
+        """One workbook that is already in memory, for example downloaded from OneDrive. `name` identifies it in entries and problems (make it unique across
+        people), and `ref_url`, when given, is the link each entry carries instead of a file-and-row text."""
+        try:
+            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except Exception as exc:
+            raise SourceError(f"{name} is not a readable .xlsx workbook: {exc}") from exc
+        return self._read_workbook(workbook, name, hashlib.sha256(data).hexdigest()[:12], template, first_day, last_day, ref_url=ref_url)
+
+    def _read_workbook(
+        self, workbook: Any, name: str, version: str, template: TimesheetTemplate, first_day: date, last_day: date, *, ref_url: str | None
+    ) -> tuple[list[WorkEntry], list[SourceProblem]]:
         entries: list[WorkEntry] = []
         problems: list[SourceProblem] = []
         try:
@@ -264,8 +284,8 @@ class ExcelTimesheetSource:
             names = list(wanted) if wanted else [ws.title for ws in workbook.worksheets if ws.sheet_state == "visible"]
             for sheet_name in names:
                 if sheet_name not in workbook.sheetnames:
-                    raise SourceError(f"{path.name} has no sheet named {sheet_name!r}; it has {', '.join(workbook.sheetnames)}")
-                sheet_entries, sheet_problems = self._read_sheet(workbook[sheet_name], path.name, version, template, first_day, last_day)
+                    raise SourceError(f"{name} has no sheet named {sheet_name!r}; it has {', '.join(workbook.sheetnames)}")
+                sheet_entries, sheet_problems = self._read_sheet(workbook[sheet_name], name, version, template, first_day, last_day, ref_url=ref_url)
                 entries.extend(sheet_entries)
                 problems.extend(sheet_problems)
         finally:
@@ -273,7 +293,7 @@ class ExcelTimesheetSource:
         return entries, problems
 
     def _read_sheet(
-        self, ws: Any, file_name: str, version: str, template: TimesheetTemplate, first_day: date, last_day: date
+        self, ws: Any, file_name: str, version: str, template: TimesheetTemplate, first_day: date, last_day: date, *, ref_url: str | None = None
     ) -> tuple[list[WorkEntry], list[SourceProblem]]:
         rows = list(ws.iter_rows(values_only=True))
         where_sheet = f"{file_name}, sheet {ws.title}"
@@ -345,8 +365,9 @@ class ExcelTimesheetSource:
                     work_date=work_date,
                     minutes=minutes,
                     description=description,
-                    ref=where,
+                    ref=ref_url or where,
                     task_key=_text(values.get("task")) or None,
+                    project_key=_text(values.get("project")) or None,
                     source_version=version,
                     identity_display=person,
                 )
