@@ -486,3 +486,9 @@ def test_within_a_persons_line_the_no_project_hours_come_last_even_when_they_are
     rows = [row(22, 6, "Meetings"), row(22, 2, "Real work", "RSA-42")]
     text = report(library=StaticLibrary(files=[sheet("Ann Perera", rows)]))
     assert "RSA, Renewi Site Access 2h, (no project) 6h" in text
+
+
+def test_in_the_project_list_no_project_comes_last_even_when_it_has_the_most_hours():
+    library = StaticLibrary(files=[sheet("Ann Perera", [row(22, 2, "Real work", "RSA-42")]), sheet("Dee Dias", [row(22, 8, "Meetings")])])
+    block = report(library=library).split("## Hours by project")[1].split("## Tasks done")[0]
+    assert block.index("**RSA, Renewi Site Access**") < block.index("**(no project)**")
