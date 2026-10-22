@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Records that could not be used: {len(result.problems)}.")
     if not result.entries:
         print("No worklogs came back. If you expected some, check: the project key, that time tracking is on, that this account can see the")
-        print("worklogs, and try --since-unit s (the unit Jira expects for 'since' is not confirmed).")
+        print("worklogs. (Jira expects 'since' in milliseconds, which is the default and was confirmed on DT3's Jira, so the unit is unlikely to be the cause.)")
     print("Not checked here: worklogs this account is not allowed to see are left out by Jira without an error.")
     return 0
 

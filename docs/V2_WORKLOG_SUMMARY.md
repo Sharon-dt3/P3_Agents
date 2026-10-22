@@ -183,6 +183,21 @@ What the real file showed, and what V2 does about it:
 Getting every employee's file to the agent is not built. The plan is a shared SharePoint folder per team that the agent can read, with read access to only that
 folder, rather than reading every person's OneDrive. This needs an administrator to approve the permission.
 
+## Jira (tried on DT3's real Jira)
+
+Run on 22 Oct 2026 with a read-only token for one account on `digitalt3.atlassian.net` (Jira Cloud). The connector read the worklogs correctly, and what it found
+matters more than that:
+
+* **The connector works on the real system.** It read all 55 worklogs the account can see, from 3 people, with 0 unusable records, and the count matched Jira's own
+  search. Confirmed: basic sign-in with an email and API token, the `since` time in milliseconds, paging, the worklog fields, the issue and project lookup.
+* **Time tracking is on** site-wide at 8 hours a day and 5 days a week, which matches V2's 8-hour day.
+* **Almost nobody logs time in Jira.** Across the 18 projects this account can see there are 55 worklogs ever, by 3 people (216.5 hours): 54 in June 2026 and 1 in
+  August 2026, in two projects (CNP and JDP). **None in RSA, and none in the last 70 days.** For most projects the Jira source returns nothing, because there is
+  nothing there to read, not because anything is broken.
+* **So the Excel timesheets are where DT3's time is recorded.** Jira is worth keeping as a source, but a project's report should not expect it.
+* **Not known:** whether worklogs in projects this account cannot browse exist (Jira omits them silently), and whether any team logs time in Tempo (a plug-in that keeps
+  worklogs elsewhere). Both are worth asking.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
@@ -197,7 +212,7 @@ folder, rather than reading every person's OneDrive. This needs an administrator
 
 ## Not built yet
 
-* **The real connectors for Jira and Azure DevOps**, and **fetching Excel files from OneDrive or SharePoint** (the Excel reader itself has been run on one real
+* **The real connector for Azure DevOps** (Jira has been run on DT3's real Jira), and **fetching Excel files from OneDrive or SharePoint** (the Excel reader itself has been run on one real
   timesheet). Research is done; the open questions are in the list below.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
 * **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to

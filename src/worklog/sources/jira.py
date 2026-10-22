@@ -1,8 +1,9 @@
 """Jira as a source: reads worklogs (the time an engineer logs against an issue) and turns each into a WorkEntry. Read-only.
 
-STATUS: written against Jira Cloud's documented REST v3 shapes and tested against a simulated Jira. It has NOT yet been run against
-a real DT3 instance. Each assumption that could be wrong is listed here, and scripts/worklog_check_jira.py exists to confirm them
-the moment a read-only token is available:
+STATUS: written against Jira Cloud's documented REST v3 shapes and tested against a simulated Jira. On 22 Oct 2026 it was run once against
+DT3's Jira Cloud (digitalt3.atlassian.net) with a read-only token: it read all 55 worklogs the account can see (52 in one project and 3 in
+another, by 3 people) with none unusable, and the count matched Jira's own search. That confirmed assumptions 1, 2 and 3 below. Still
+unconfirmed: 4 (hidden worklogs), whether Tempo is in use, and Data Center (5). The assumptions, and scripts/worklog_check_jira.py to check them:
 
   1. `GET /worklog/updated?since=` takes the time in milliseconds (JiraSettings.since_unit can switch it to seconds) and pages with
      `nextPage` until `lastPage` is true.
@@ -46,7 +47,7 @@ class JiraSettings:
     auth_mode: str = "basic"  # basic: Cloud, account email and API token. bearer: Data Center, a personal access token
     api_version: str = "3"  # "2" for Data Center
     lookback_days: int = 7
-    since_unit: str = "ms"  # ms or s: unverified, see the module note
+    since_unit: str = "ms"  # ms is confirmed on DT3's Jira Cloud: a seconds value is read as a date in 1970 and returns every worklog ever
     batch_size: int = 1000
     max_pages: int = 500
 
