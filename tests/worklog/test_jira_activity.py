@@ -359,3 +359,52 @@ def test_the_script_names_a_missing_credential_without_printing_one(capsys, monk
     monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
     assert _script()(["--today"]) == 2
     assert "JIRA_EMAIL" in capsys.readouterr().out
+
+
+# ---- edges the first tests left open
+
+
+def test_the_first_day_of_the_period_is_the_projects_day_so_a_change_at_01_30_colombo_counts():
+    # 20:00 UTC on the 18th is 01:30 on the 19th in Colombo: inside a period that starts on the 19th, though its UTC date is the 18th
+    early = change("2026-10-18T20:00:00.000+0000", "Vijai", ("summary", "a", "b"))
+    assert "Vijai" in report(FakeJira([issue("RSA-1", histories=[early])]), first=MON, last=THU)
+
+
+def test_unassigned_issues_are_not_a_person_with_open_work():
+    issues = [issue("RSA-1", category="new", assignee="Bishmika"), issue("RSA-2", category="new", assignee=None), issue("RSA-3", category="indeterminate", assignee=None)]
+    text = report(FakeJira(issues))  # the in-progress issue makes the project active, so its workload is shown
+    assert "None has" not in text and "Bishmika has 1 open issue" in text
+
+
+def test_today_lists_only_todays_changes_and_comments_even_if_the_period_runs_past_today():
+    future = change(stamp(23), "Later", ("summary", "a", "b"))
+    yesterday_comment = remark(stamp(21), "Yesterday")
+    text = report(FakeJira([issue("RSA-1", histories=[future], comments=[yesterday_comment])]), first=MON, last=date(2026, 10, 24))
+    today = text.split("## Today")[1].split("## Projects")[0]
+    assert "Later" not in today and "Yesterday" not in today
+    assert "No changes or comments in Jira today." in today
+
+
+def test_the_search_starts_a_day_early_so_a_change_late_on_the_previous_day_in_another_zone_is_not_missed():
+    fake = FakeJira([issue("RSA-1", histories=[change(stamp(22), "Vijai", ("summary", "a", "b"))])])
+    read(fake)
+    searches = [r.url.params["jql"] for r in fake.requests if r.url.path == "/rest/api/3/search/jql" and r.url.params.get("expand") == "changelog"]
+    assert searches and all('updated >= "2026-10-18"' in jql for jql in searches)
+
+
+def test_an_issue_created_before_the_period_and_resolved_inside_it_counts_as_resolved_not_created():
+    old_done = issue("RSA-1", category="done", created=stamp(1), resolved=stamp(21))
+    text = report(FakeJira([old_done]))
+    assert "In the period: 1 resolved" in text and "created" not in text.split("In the period:")[1].split("\n")[0]
+
+
+def test_the_most_recent_time_logged_is_the_newest_not_the_oldest():
+    target = issue("CNP-1", title="Design")
+    fake = FakeJira([target], worklogs=[worklog_for(target, 1, day=3), worklog_for(target, 2, day=12), worklog_for(target, 3, day=8)])
+    assert "was on Mon 12 Oct 2026 (CNP)" in report(fake)
+
+
+def test_half_hours_are_shown_as_hours_and_minutes():
+    target = issue("CNP-1", title="Design")
+    fake = FakeJira([target], worklogs=[worklog_for(target, 1, day=20, seconds=5400)])
+    assert "- **Worker One** in CNP: 1h 30m on 1 issue (Tue 20 Oct 1h 30m)" in report(fake)
