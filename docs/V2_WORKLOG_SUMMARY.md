@@ -187,6 +187,29 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
 * **Limits:** "progress" is the status each issue is in and what moved, not how finished anything is. It sees only what the account can see. A large count (for example hundreds of changes) can be
   bulk edits, since it counts changes, not effort.
 
+## The Azure DevOps activity report (daily and weekly)
+
+The Jira activity report's twin, for work tracked in Azure DevOps. It is the same report (`jira_activity.render_activity`), so the two read alike: today, projects with activity, effort logged
+against the day, time logged, and what could not be counted. It says "work item" and "Azure DevOps" and has its own links.
+
+**Status: built and tested against a simulated Azure DevOps, NOT yet run against a real organisation** (no organisation or token has been given). Run `scripts/azure_devops_activity_report.py`
+first, read what it prints, and compare it with the Azure DevOps boards before putting it on a schedule.
+
+* **Turn it on:** copy `config/projects/azure-devops-activity.yaml.example` into your projects folder, set `AZURE_DEVOPS_ORG_URL` and `AZURE_DEVOPS_PAT` in `.env` (never in chat), and restart
+  the worker. The token needs Work Items (Read), and Project and Team (Read) when `projects:` is not listed in the file (it then covers every project the token can see).
+* **Progress** is the state each work item is in (grouped by Azure DevOps' own state categories: Proposed is to do, InProgress, Resolved and Complete are done; removed items are left out) and
+  the state changes in the period. Revision 1 of a work item is its creation and is not counted as someone's change. A comment in the discussion is counted as a comment.
+* **Effort** is **derived**: Azure DevOps keeps one running total of Completed Work per work item, so the hours are worked out from each edit to it. The person is whoever made the edit and
+  the day is the day of the edit, which is not necessarily who did the work or when. The report says this under the effort heading. If DT3 uses a time-tracking extension such as 7pace, its own
+  worklogs would be the better source.
+* **Incomplete reports.** A correction that lowers Completed Work, one edit adding a very large amount (`max_hours_per_edit`), a work item whose history cannot be read, or a project the token cannot
+  open are listed under "Not counted: this report is incomplete". Such a report is never posted without a person approving it, even when `require_approval: false`.
+* **Links:** a project opens its page and a work item (`#123`) opens the item. Counts are not linked, because a search address that opens exactly the items a count names has not been confirmed
+  against a real organisation.
+* **Limits:** it cannot say when anyone last recorded time before the period (that would mean reading every work item's history). A project with more than 20,000 work items needs an `area_path`.
+  An account that is not a person (a build service has no email address) is shown as "(app)".
+* **Approval** works exactly as for the Jira report, including re-reading Azure DevOps when you approve.
+
 ## The timesheet activity report (everyone's Excel timesheets, daily and weekly)
 
 The Jira activity report shows what happened in Jira. This one shows what people **recorded in their Excel timesheets**, which is where DT3's hours are. It is a project file with
@@ -290,8 +313,9 @@ matters more than that:
 
 ## Not built yet
 
-* **The real connector for Azure DevOps** (Jira has been run on DT3's real Jira), and **fetching Excel files from OneDrive or SharePoint** (the Excel reader itself has been run on one real
-  timesheet). Research is done; the open questions are in the list below.
+* **Running Azure DevOps and the OneDrive fetching against DT3's real systems.** Both are built (the Azure DevOps time source and activity report, and the Graph reader for OneDrive) and tested
+  against simulated systems, but neither has run against DT3: no Azure DevOps organisation or token has been given, and the Graph permission is pending. Jira has been run on DT3's real Jira,
+  and the Excel reader on one real timesheet. The open questions are in the list below.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
 * **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
   Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.

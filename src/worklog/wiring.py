@@ -12,7 +12,9 @@ from typing import Any
 
 import httpx
 
+from worklog.azure_devops_activity import AzureDevOpsActivityReader
 from worklog.config import (
+    AZURE_DEVOPS_ACTIVITY,
     JIRA_ACTIVITY,
     TIMESHEET_ACTIVITY,
     ConfigError,
@@ -33,6 +35,7 @@ from worklog.sources import (
     build_jira_source,
     load_template,
 )
+from worklog.sources.azure_devops import AzureDevOpsSettings
 from worklog.sources.excel import ExcelTimesheetSource
 from worklog.sources.jira import JiraSettings
 from worklog.timesheet_activity import (
@@ -91,6 +94,10 @@ def build_sources(
         if config.jira is None:
             raise ConfigError(f"project {config.project_id}: a jira_activity report needs a 'jira' section with the base_url")
         return build_activity_reader(config.jira, secrets, transport=transport, **client_options)
+    if config.report == AZURE_DEVOPS_ACTIVITY:
+        if config.azure_devops is None:
+            raise ConfigError(f"project {config.project_id}: an azure_devops_activity report needs an 'azure_devops' section with the organization_url")
+        return build_azure_devops_activity_reader(config.azure_devops, secrets, transport=transport, **client_options)
     if config.report == TIMESHEET_ACTIVITY:
         return build_timesheet_reader(config, secrets, base_dir=base_dir, transport=transport, **client_options)
     base = Path(base_dir)
@@ -131,6 +138,20 @@ def _jira_client(settings: JiraSettings, secrets: SecretProvider, transport: htt
 def build_activity_reader(settings: JiraSettings, secrets: SecretProvider, *, transport: httpx.BaseTransport | None = None, **client_options: Any) -> JiraActivityReader:
     """The reader for a Jira activity report. The same sign-in as the Jira worklog source; it only reads."""
     return JiraActivityReader(_jira_client(settings, secrets, transport, client_options), settings)
+
+
+def build_azure_devops_activity_reader(
+    settings: AzureDevOpsSettings, secrets: SecretProvider, *, transport: httpx.BaseTransport | None = None, **client_options: Any
+) -> AzureDevOpsActivityReader:
+    """The reader for an Azure DevOps activity report. The same sign-in as the Azure DevOps time source; it only reads."""
+    token = secrets.get(settings.token_secret)
+    if settings.auth_mode == "pat":
+        client = HttpClient(settings.organization_url, auth=("", token), transport=transport, **client_options)
+    elif settings.auth_mode == "bearer":
+        client = HttpClient(settings.organization_url, headers={"Authorization": f"Bearer {token}"}, transport=transport, **client_options)
+    else:
+        raise ValueError(f"auth_mode must be pat or bearer, got {settings.auth_mode!r}")
+    return AzureDevOpsActivityReader(client, settings)
 
 
 def _app_secret(secrets: SecretProvider, name: str, fallback: str | None = None) -> str:
