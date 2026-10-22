@@ -673,3 +673,70 @@ def test_the_script_says_nothing_was_summarised_when_azure_devops_cannot_be_read
     script = _script_with(monkeypatch, FakeOrg({"P": {1: work_item()}}, fail={"/_apis/projects": 401}))
     assert script.main(["--today", "--out", str(tmp_path / "r.md")]) == 1
     assert "FAILED, nothing summarised" in capsys.readouterr().out and not (tmp_path / "r.md").exists()
+
+
+# ---- limits and edges
+
+
+def test_exactly_the_most_work_items_it_will_go_through_is_allowed_and_one_more_is_refused():
+    def org(count):
+        return FakeOrg({"P": {n: work_item(changed=THU_MORNING, updates=[update(2, ANN, THU_MORNING, **{"System.Tags": "x"})]) for n in range(1, count + 1)}})
+
+    limited = AzureDevOpsSettings(organization_url=ORG, project="", timezone="Asia/Colombo", max_work_items=2)
+    assert len(read(org(2), settings=limited).projects[0].issues) == 2
+    with pytest.raises(SourceError, match="more than the 2 this reader will go through"):
+        read(org(3), settings=limited)
+
+
+def test_a_project_at_the_most_work_items_one_query_can_list_asks_for_an_area_path(monkeypatch):
+    from worklog import azure_devops_activity
+
+    monkeypatch.setattr(azure_devops_activity, "MAX_ITEMS_PER_PROJECT", 3)
+    assert len(read(FakeOrg({"P": {n: work_item() for n in (1, 2)}})).projects[0].issues) == 2
+    with pytest.raises(SourceError, match="area_path"):
+        read(FakeOrg({"P": {n: work_item() for n in (1, 2, 3)}}))
+
+
+def test_an_item_done_with_only_a_state_change_date_is_resolved_on_that_day():
+    item = work_item(state="Done", created="2026-10-01T05:00:00Z")
+    item["fields"]["Microsoft.VSTS.Common.StateChangeDate"] = "2026-10-21T08:00:00Z"
+    summary = read(FakeOrg({"P": {1: item}}))
+    assert [r.key for r in summary.projects[0].resolved] == ["1"]
+
+
+def test_an_item_resolved_before_the_period_is_not_resolved_in_it():
+    item = work_item(state="Done", closed="2026-09-01T05:00:00Z")
+    assert read(FakeOrg({"P": {1: item}})).projects[0].resolved == []
+
+
+def test_a_long_value_is_shortened_and_a_person_value_is_their_name():
+    long_text = "x" * 500
+    org = FakeOrg(
+        {
+            "P": {
+                1: work_item(
+                    changed=THU_MORNING,
+                    updates=[update(2, ANN, THU_MORNING, **{"System.Description": {"oldValue": long_text, "newValue": "short"}, "System.AssignedTo": {"oldValue": ANN, "newValue": BOB}})],
+                )
+            }
+        }
+    )
+    by_field = {c.field: c for c in read(org).projects[0].changes}
+    assert len(by_field["description"].before) == 201 and by_field["description"].before.endswith("…") and by_field["description"].after == "short"
+    assert (by_field["assignee"].before, by_field["assignee"].after) == ("Ann Lee", "Bob Roy")
+
+
+def test_a_work_item_changed_before_the_period_is_not_read_for_its_history():
+    fake = FakeOrg({"P": {1: work_item(changed="2026-08-01T05:00:00Z")}})
+    read(fake)
+    assert not any("/updates" in r.url.raw_path.decode() for r in fake.requests)
+
+
+def test_a_state_the_reader_has_no_category_for_is_grouped_by_its_name_for_every_kind():
+    fake = FakeOrg({"P": {1: work_item(kind="Epic", state="Closed"), 2: work_item(kind="Epic", state="Active"), 3: work_item(kind="Epic", state="Whatever"), 4: work_item(kind="Epic", state="Removed")}})
+    assert read(fake).projects[0].counts == {"To Do": 1, "In Progress": 1, "Done": 1}
+
+
+def test_a_resolved_bug_counts_as_done_and_a_new_one_as_to_do():
+    fake = FakeOrg({"P": {1: work_item(kind="Bug", state="Resolved"), 2: work_item(kind="Bug", state="New"), 3: work_item(kind="Bug", state="Active")}})
+    assert read(fake).projects[0].counts == {"To Do": 1, "In Progress": 1, "Done": 1}
