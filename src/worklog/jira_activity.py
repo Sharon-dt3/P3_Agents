@@ -271,6 +271,8 @@ class _Links:
         self.max_keys = max_keys
 
     def project(self, key: str) -> str:
+        if key in ("", "?"):  # time whose project the source did not name: shown as it is, not linked to a page that does not exist
+            return key
         return f"[{key}]({self.base}/browse/{key})"
 
     def issue(self, key: str) -> str:
@@ -487,5 +489,5 @@ def render_activity(
                 per_day[e.work_date] += e.minutes
             days = " · ".join(f"{_day(d)} {_hours(m)}" for d, m in sorted(per_day.items()))
             issues_logged = links.issues(_plural(len({e.task_key for e in entries}), "issue"), {e.task_key for e in entries})
-            lines.append(f"- **{name}** in {links.project(proj) if proj != '?' else proj}: {_hours(sum(e.minutes for e in entries))} on {issues_logged} ({days})")
+            lines.append(f"- **{name}** in {links.project(proj)}: {_hours(sum(e.minutes for e in entries))} on {issues_logged} ({days})")
     return "\n".join(lines) + "\n"

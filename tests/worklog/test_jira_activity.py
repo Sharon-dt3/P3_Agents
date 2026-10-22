@@ -745,3 +745,62 @@ def test_a_report_over_the_message_budget_gives_up_its_longest_links_first_and_k
 def test_a_report_within_the_budget_keeps_every_link(monkeypatch):
     monkeypatch.setattr(jira_activity, "MESSAGE_BUDGET", 10**6)
     assert "key%20in" in linked(two_people_fake())
+
+
+# ---- pinned after a mutation check found these rules unpinned
+
+
+def test_a_list_with_no_issues_is_never_a_link():
+    assert jira_activity._Links("h.example").issues("0 comments", []) == "0 comments"
+    assert jira_activity._Links("h.example").issues("0 comments", [None]) == "0 comments"
+
+
+def test_a_report_exactly_the_size_of_the_budget_keeps_its_links(monkeypatch):
+    fake = two_people_fake()
+    monkeypatch.setattr(jira_activity, "MESSAGE_BUDGET", len(linked(fake)))
+    assert "key%20in" in linked(fake)
+
+
+def test_the_middle_step_keeps_the_short_lists_when_only_the_long_ones_must_go(monkeypatch):
+    long_list = [issue(f"RSA-{n}", histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"))]) for n in range(1, 31)]
+    short_list = [issue(f"CNP-{n}", histories=[change(stamp(22, "09:30"), "Bishmika", ("description", "a", "b"))]) for n in range(1, 4)]
+    summary = read(FakeJira(long_list + short_list))
+    full, middle, none = (render_linked(summary, max_link_keys=n) for n in (jira_activity.MAX_LINK_KEYS, 25, 0))
+    assert len(none) < len(middle) < len(full)
+    monkeypatch.setattr(jira_activity, "MESSAGE_BUDGET", len(middle))
+    chosen = render_linked(summary)
+    assert chosen == middle  # the 30-issue list went; the 3-issue list stayed
+    assert "key%20in%20%28CNP-1" in chosen and "key%20in%20%28RSA-1" not in chosen
+
+
+def test_comments_today_open_the_issues_that_were_commented_on_and_not_the_ones_changed():
+    fake = FakeJira(
+        [
+            issue("RSA-1", histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"))]),
+            issue("RSA-2", comments=[remark(stamp(22, "11:00"), "Vijai")]),
+        ]
+    )
+    text = linked(fake)
+    today = next(line for line in text.splitlines() if line.startswith("- **Vijai**"))
+    assert jql_of(link_for(today, "1 comment")) == "key in (RSA-2) ORDER BY key ASC"
+    inside = next(line for line in text.splitlines() if line.startswith("  - Vijai: "))
+    assert jql_of(link_for(inside, "1 comment")) == "key in (RSA-2) ORDER BY key ASC"
+    assert jql_of(link_for(inside, "1 change")) == "key in (RSA-1) ORDER BY key ASC"
+
+
+def test_the_project_a_person_was_active_in_without_logging_time_is_a_link_in_the_effort_section():
+    text = linked(two_people_fake())
+    effort = next(line for line in text.splitlines() if line.startswith("- **Vijai**: 0m logged"))
+    assert f"Active in [RSA]({BASE}/browse/RSA)" in effort
+
+
+def test_time_logged_on_a_project_the_source_did_not_name_is_not_given_a_made_up_project_link():
+    from dataclasses import replace
+
+    from worklog.models import WorkEntry
+
+    summary = read(FakeJira([issue("CNP-1")]))
+    entry = WorkEntry("1", "jira", "acc", date(2026, 10, 22), 60, "CNP-1 thing", f"{BASE}/browse/CNP-1", task_key="CNP-1", project_key=None, identity_display="Someone")
+    text = render_linked(replace(summary, time_entries=[entry]))
+    assert "in ?:" in text  # the time is still shown, against an unnamed project
+    assert "/browse/?" not in text and "[?]" not in text  # in the time section and in the effort section
