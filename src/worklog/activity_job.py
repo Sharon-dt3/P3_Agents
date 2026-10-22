@@ -20,6 +20,14 @@ from worklog.jira_activity import JiraActivityReader, render_activity
 from worklog.sources.base import SourceError
 
 
+def build_activity_content(config: ProjectConfig, reader: JiraActivityReader, first_day: date, last_day: date, now: datetime | None = None) -> tuple[str, list[str]]:
+    """The report text for a period and the Jira issues it cites. Raises SourceError when Jira cannot be read. Used by the schedule and by the refresh at approval."""
+    only = tuple(config.jira.project_keys) if config.jira else ()
+    summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc), only=only)
+    refs = sorted({f"jira:{issue}" for project in summary.projects for issue in project.touched})
+    return render_activity(summary), refs
+
+
 def _run(
     config: ProjectConfig,
     reader: JiraActivityReader,
@@ -35,24 +43,23 @@ def _run(
     now: datetime | None,
 ) -> job.JobResult:
     store = store or ProposalStore(db_path)
-    only = tuple(config.jira.project_keys) if config.jira else ()
     try:
-        summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc), only=only)
+        content, refs = build_activity_content(config, reader, first_day, last_day, now)
     except SourceError as exc:
         return job.JobResult(config.project_id, key_day.isoformat(), job.FAILED, f"could not read Jira, nothing was posted: {exc}")
-    refs = sorted({f"jira:{issue}" for project in summary.projects for issue in project.touched})
     return job._propose_and_send(
         config,
         proposal_type=proposal_type,
         key=f"{config.project_id}:{key_day.isoformat()}:{proposal_type}",
         day_text=key_day.isoformat(),
-        content=render_activity(summary),
+        content=content,
         refs=refs,
         incomplete=False,
         allow_auto_approve=allow_auto_approve,
         publisher=publisher,
         store=store,
         db_path=db_path,
+        extra={"last_day": last_day.isoformat()},  # a refresh at approval must read the same period
     )
 
 

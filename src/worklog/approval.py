@@ -13,6 +13,7 @@ Rules:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -44,6 +45,8 @@ SENT = "sent"
 REJECTED_OUTCOME = "rejected"
 REFUSED = "refused"
 SEND_FAILED = "send_failed"
+REFRESHED = "refreshed"  # Jira changed since the report was prepared: nothing was sent, the report was updated, and it needs approving again
+REFRESH_FAILED = "refresh_failed"  # Jira could not be re-read: nothing was sent
 
 
 class ApprovalError(Exception):
@@ -146,7 +149,10 @@ def approve_and_send(
     publisher: Publisher,
     db_path: str | Path,
     allowed_approvers: tuple[str, ...] = (),
+    refresher: Callable[[Proposal], object | None] | None = None,
 ) -> ActionResult:
+    """Approve a waiting report and send it. With a refresher (see worklog.refresh), a Jira activity report is re-read first and is sent only if what
+    the approver was shown is still what Jira says; otherwise it is updated on screen and needs approving again."""
     check_approver(approver_id, allowed_approvers)
     proposal = resolve(db_path, proposal_id)
     store = ProposalStore(db_path)
@@ -154,6 +160,11 @@ def approve_and_send(
         return ActionResult(proposal.id, REFUSED, "this report was already sent")
     if proposal.status == REJECTED:
         return ActionResult(proposal.id, REFUSED, "this report was rejected and cannot be sent")
+    if proposal.status == PENDING and refresher is not None:
+        outcome = _refresh(proposal, refresher, store, db_path, approver_id)
+        if isinstance(outcome, ActionResult):
+            return outcome
+        proposal = outcome
     if proposal.status == PENDING:
         try:
             store.approve(proposal.id, approver_id=approver_id)
@@ -162,6 +173,24 @@ def approve_and_send(
         write_audit(db_path, actor=approver_id, action="proposal.approved", entity_id=proposal.id, details={"type": proposal.type, "project": proposal.payload.get("project_id")})
         proposal = store.get(proposal.id)
     return _send(proposal, approver_id=approver_id, publisher=publisher, store=store, db_path=db_path)
+
+
+def _refresh(proposal: Proposal, refresher: Callable[[Proposal], object | None], store: ProposalStore, db_path: str | Path, approver_id: str) -> Proposal | ActionResult:
+    """Re-read what the report is made from. Returns the proposal to carry on approving, or the result that ends this attempt without sending."""
+    from worklog.refresh import RefreshError
+
+    try:
+        fresh = refresher(proposal)
+    except RefreshError as exc:
+        write_audit(db_path, actor="agent", action="proposal.refresh_failed", entity_id=proposal.id, details={"error": str(exc)})
+        return ActionResult(proposal.id, REFRESH_FAILED, f"could not re-read Jira, so nothing was sent: {scrub(str(exc))}. Try again, or send the version prepared earlier.")
+    if fresh is None:
+        return proposal
+    store.refresh_payload(proposal.id, payload={**proposal.payload, "content": fresh.content}, source_refs=fresh.refs)
+    write_audit(db_path, actor=approver_id, action="proposal.refreshed", entity_id=proposal.id, details={"changed": fresh.changed})
+    if fresh.changed:
+        return ActionResult(proposal.id, REFRESHED, "Jira changed since this report was prepared. It has been updated; read it and approve again to send it.")
+    return store.get(proposal.id)
 
 
 def reject(
@@ -185,6 +214,8 @@ def reject(
 
 
 __all__ = [
+    "REFRESHED",
+    "REFRESH_FAILED",
     "ActionResult",
     "ApprovalError",
     "ProposalNotFoundError",

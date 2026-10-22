@@ -2,7 +2,9 @@
 
   list                      the reports waiting for a person (add --status approved|applied|rejected to see others)
   show ID                   one report in full, with its audit trail
-  approve ID --as WHO       approve it and send it (to a file in shadow mode, to Teams with --publisher teams)
+  approve ID --as WHO       approve it and send it (to a file in shadow mode, to Teams with --publisher teams).
+                            A Jira activity report is re-read from Jira first; if Jira changed since you read it, nothing is sent and you approve the
+                            updated report again. --no-refresh sends the version as it was prepared.
   reject ID --as WHO        reject it; it will never be sent. --reason is kept in the audit trail.
 
 WHO is whatever you declare, as in P1's dashboard. If the project's file lists approvers, only they are accepted. ID can be the first few characters.
@@ -18,6 +20,8 @@ from pathlib import Path
 from worklog import approval
 from worklog.audit import read_audit
 from worklog.publishers import SHADOW, TEAMS, build_publisher
+from worklog.refresh import make_activity_refresher
+from worklog.secrets import EnvSecretProvider
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("proposal_id")
     ok = sub.add_parser("approve")
     ok.add_argument("proposal_id")
+    ok.add_argument("--no-refresh", action="store_true", help="send a Jira activity report as it was prepared, without re-reading Jira first")
     no = sub.add_parser("reject")
     no.add_argument("proposal_id")
     no.add_argument("--reason", default=None)
@@ -81,7 +86,8 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
             except (RuntimeError, ValueError) as exc:
                 print_fn(f"could not set up the publisher: {exc}")
                 return 2
-            result = approval.approve_and_send(proposal.id, approver_id=approver, publisher=publisher, db_path=db_path, allowed_approvers=allowed)
+            refresher = None if args.no_refresh else make_activity_refresher(base / args.projects_dir, EnvSecretProvider())
+            result = approval.approve_and_send(proposal.id, approver_id=approver, publisher=publisher, db_path=db_path, allowed_approvers=allowed, refresher=refresher)
         else:
             result = approval.reject(proposal.id, approver_id=approver, db_path=db_path, reason=args.reason, allowed_approvers=allowed)
         print_fn(f"{result.outcome}: {result.detail}")

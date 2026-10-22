@@ -27,9 +27,10 @@ for _path in (_REPO_ROOT / "src", _REPO_ROOT / "packages" / "spine" / "src"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from worklog import approval
+from worklog import approval, refresh
 from worklog.audit import read_audit
 from worklog.publishers import SHADOW, TEAMS, build_publisher
+from worklog.secrets import EnvSecretProvider
 
 DB_PATH = Path(os.environ.get("WORKLOG_DB_PATH", str(_REPO_ROOT / "data" / "worklog.db")))
 PROJECTS_DIR = Path(os.environ.get("WORKLOG_PROJECTS_DIR", str(_REPO_ROOT / "config" / "projects")))
@@ -61,6 +62,14 @@ else:
     st.sidebar.info(f"Approved reports are written to {SHADOW_FILE.name} on this machine. Nothing leaves it.")
     publisher_kind = SHADOW
 
+st.sidebar.header("Jira activity reports")
+reread_jira = st.sidebar.checkbox(
+    "Re-read Jira when I approve (recommended)",
+    value=True,
+    key="reread_jira",
+    help="Approving re-reads Jira. If anything changed since you read the report, nothing is sent: the report is updated and you approve it again. Untick to send it as it was prepared.",
+)
+
 if "flash" in st.session_state:
     kind, text = st.session_state.pop("flash")
     {"success": st.success, "warning": st.warning, "error": st.error}[kind](text)
@@ -84,7 +93,7 @@ def _for_display(text: str) -> str:
 
 
 def _flash(result: approval.ActionResult) -> None:
-    kind = {approval.SENT: "success", approval.REJECTED_OUTCOME: "warning"}.get(result.outcome, "error")
+    kind = {approval.SENT: "success", approval.REJECTED_OUTCOME: "warning", approval.REFRESHED: "warning"}.get(result.outcome, "error")
     st.session_state["flash"] = (kind, f"{result.proposal_id[:8]}: {result.outcome}: {result.detail}")
 
 
@@ -99,7 +108,13 @@ def _decide(action: str, proposal_id: str, project_id: str, reason: str | None) 
 
                 load_dotenv(_REPO_ROOT / ".env")  # only now, and only when posting for real: the Teams publisher needs the flow address
             publisher = build_publisher(publisher_kind, shadow_path=SHADOW_FILE)
-            result = approval.approve_and_send(proposal_id, approver_id=approver, publisher=publisher, db_path=DB_PATH, allowed_approvers=allowed)
+            refresher = None
+            if reread_jira:
+                from dotenv import load_dotenv
+
+                load_dotenv(_REPO_ROOT / ".env")  # the Jira sign-in, needed only to re-read Jira
+                refresher = refresh.make_activity_refresher(PROJECTS_DIR, EnvSecretProvider())
+            result = approval.approve_and_send(proposal_id, approver_id=approver, publisher=publisher, db_path=DB_PATH, allowed_approvers=allowed, refresher=refresher)
     except approval.ApprovalError as exc:
         st.session_state["flash"] = ("error", f"{proposal_id[:8]}: {exc}")
     except (RuntimeError, ValueError) as exc:  # the Teams publisher cannot be built, for example the flow address is not set

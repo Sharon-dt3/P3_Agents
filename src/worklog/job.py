@@ -73,6 +73,7 @@ def _propose_and_send(
     publisher: Publisher,
     store: ProposalStore,
     db_path: str | Path,
+    extra: dict | None = None,
 ) -> JobResult:
     payload = {
         "project_id": config.project_id,
@@ -80,6 +81,7 @@ def _propose_and_send(
         "target_channel": config.target_channel_id,
         "content": content,
         "incomplete": incomplete,
+        **(extra or {}),
     }
     proposal = store.get_by_idempotency_key(key)
     if proposal is None:

@@ -166,6 +166,10 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
 * **What it says:** today's changes by person; per project the issues by status (to do, in progress, done), who changed what (with the fields), status changes with who and when, what was
   created and resolved, comments, who has what assigned, and the time logged. Apps and automations are shown as "(app)".
 * **Approval and posting are as for any report:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
+* **Approving re-reads Jira, so what goes out is the latest, and never a text you have not read.** On Approve the report is read again. If only the "read at" time changed, the
+  fresh report is sent. If anything else changed (someone changed something since you opened it), **nothing is sent**: the waiting report is replaced by the fresh one and you approve it
+  again. If Jira cannot be read, nothing is sent and the report stays waiting. Untick "Re-read Jira when I approve" on the dashboard (or use `worklog_approve.py approve ID --no-refresh`)
+  to send the version prepared earlier. Only a report still waiting is refreshed; an approved report whose send failed is retried exactly as approved. Work-record reports are not refreshed.
 * **Try it without the schedule:** `uv run python scripts/jira_activity_report.py` prints and saves it (read-only). `run_worklog_worker.py --once --project jira-activity --kind daily --date <day>`
   makes the proposal exactly as the schedule would.
 * **Limits:** "progress" is the status each issue is in and what moved, not how finished anything is. It sees only what the account can see. A large count (for example hundreds of changes) can be
