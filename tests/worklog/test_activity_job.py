@@ -293,3 +293,12 @@ def test_once_makes_the_activity_report_and_prints_it_without_posting(tmp_path, 
     code, text = cli(tmp_path, monkeypatch, "--once", "--project", "jira-activity", "--kind", "daily", "--date", "2026-10-22")
     assert code == 0
     assert "awaiting_approval: awaiting human approval" in text and "**Jira activity: Thu 22 Oct**" in text
+
+
+def test_the_scheduled_report_uses_the_projects_own_working_days_and_hours_for_effort(db):
+    cfg = config(expected_hours_per_day=7, working_days=["Mon", "Tue", "Wed", "Thu"])
+    result = activity_job.run_activity_weekly(cfg, StubReader(), FRI, publisher=RecordingPublisher(), db_path=db, now=NOW)
+    content = ProposalStore(db).get(result.proposal_id).payload["content"]
+    assert "## Effort logged in Jira, against the day" in content
+    assert "Expected: 7h a day for 4 working days (28h)." in content  # Friday is not one of this project's working days
+    assert "- **Vijai**: 0m logged of 28h expected (28h short). Active in RSA" in content

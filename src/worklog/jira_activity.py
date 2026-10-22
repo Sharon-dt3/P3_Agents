@@ -239,7 +239,28 @@ def _top_fields(changes: list[Change]) -> str:
     return shown + (f", and {len(counts) - FIELDS_SHOWN} more" if len(counts) > FIELDS_SHOWN else "")
 
 
-def render_activity(summary: ActivitySummary, zone: ZoneInfo | None = None) -> str:
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _expected_days(summary: ActivitySummary, working_days: tuple[str, ...], non_working: frozenset[date]) -> int:
+    """Working days in the period that have started, so a Friday report on Thursday does not expect Friday's hours."""
+    last = min(summary.last_day, summary.today)
+    days = (summary.first_day + timedelta(days=n) for n in range((last - summary.first_day).days + 1))
+    return sum(1 for d in days if WEEKDAYS[d.weekday()] in working_days and d not in non_working)
+
+
+def _is_person(name: str) -> bool:
+    return not name.endswith("(app)")
+
+
+def render_activity(
+    summary: ActivitySummary,
+    zone: ZoneInfo | None = None,
+    *,
+    working_days: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri"),
+    non_working_dates: frozenset[date] = frozenset(),
+    expected_minutes: int = 480,
+) -> str:
     zone = zone or ZoneInfo(summary.timezone)
     local = lambda m: m.astimezone(zone)
     span = _day(summary.first_day) if summary.first_day == summary.last_day else f"{_day(summary.first_day)} to {_day(summary.last_day)}"
@@ -253,6 +274,19 @@ def render_activity(summary: ActivitySummary, zone: ZoneInfo | None = None) -> s
             "It shows who changed what and the status each issue is in; it does not measure how finished anything is."
         ),
     ]
+
+    # effort logged in Jira, by person and project, and who was active
+    logged: dict[tuple[str, str], int] = defaultdict(int)  # (person, project) -> minutes
+    for e in summary.time_entries:
+        logged[(e.identity_display or e.identity, e.project_key or "?")] += e.minutes
+    activity: dict[tuple[str, str], int] = defaultdict(int)  # (person, project) -> changes and comments
+    for pr in summary.projects:
+        for ch in pr.changes:
+            if _is_person(ch.author):
+                activity[(ch.author, pr.key)] += 1
+        for _, who_, _issue in pr.comments:
+            if _is_person(who_):
+                activity[(who_, pr.key)] += 1
 
     # ---- today
     if includes_today:
@@ -281,8 +315,9 @@ def render_activity(summary: ActivitySummary, zone: ZoneInfo | None = None) -> s
             lines.append(f"- **{name}**: " + "; ".join(parts))
 
     # ---- by project
-    active = sorted((p for p in summary.projects if p.active), key=lambda p: (-len(p.changes), p.key))
-    quiet = [p for p in summary.projects if not p.active]
+    has_time = {proj for (_, proj), minutes in logged.items() if minutes}
+    active = sorted((p for p in summary.projects if p.active or p.key in has_time), key=lambda p: (-len(p.changes), p.key))
+    quiet = [p for p in summary.projects if p not in active]
     lines += ["", f"## Projects with activity ({len(active)} of {len(summary.projects)})"]
     if not active:
         lines.append("- None: no changes, comments, new or resolved issues, and nothing in progress.")
@@ -304,6 +339,16 @@ def render_activity(summary: ActivitySummary, zone: ZoneInfo | None = None) -> s
             bits = [x for x in (_plural(who[name], "change") if who[name] else "", _plural(talked[name], "comment") if talked[name] else "") if x]
             fields = _top_fields([ch for ch in p.changes if ch.author == name])
             lines.append(f"  - {name}: {', '.join(bits)}" + (f" ({fields})" if fields else ""))
+        here = {name: m for (name, proj), m in logged.items() if proj == p.key and m}
+        busy = sorted({name for (name, proj) in activity if proj == p.key}, key=lambda n: (-activity[(n, p.key)], n))
+        silent = [n for n in busy if n not in here]
+        if here:
+            said = ", ".join(f"{n} {_hours(m)}" for n, m in sorted(here.items(), key=lambda kv: (-kv[1], kv[0])))
+            lines.append(f"  - Effort logged here: {said}" + (f"; active here without logging any: {', '.join(silent)}" if silent else ""))
+        elif busy:
+            lines.append(f"  - Effort logged here: none; active here without logging any: {', '.join(busy)}")
+        else:
+            lines.append("  - Effort logged here: none")
         workload: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         for i in p.issues:
             if i.assignee and i.category != DONE:
@@ -321,6 +366,37 @@ def render_activity(summary: ActivitySummary, zone: ZoneInfo | None = None) -> s
             lines.append(f"  - and {len(p.resolved) - RESOLVED_SHOWN} more resolved")
     if quiet:
         lines.append(f"- No activity in the period: {', '.join(f'{p.key} ({len(p.issues)})' for p in quiet)}")
+
+    # ---- effort against the day, per person
+    days = _expected_days(summary, working_days, non_working_dates)
+    expected = days * expected_minutes
+    people = sorted({n for (n, _) in activity} | {n for (n, _), m in logged.items() if m})
+    lines += ["", "## Effort logged in Jira, against the day"]
+    lines.append(
+        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in Jira is counted here; hours kept in timesheets are not."
+    )
+    if not people:
+        lines.append("- Nobody was active in Jira, and nobody logged time.")
+    rows = []
+    for name in people:
+        total = sum(m for (n, _), m in logged.items() if n == name)
+        busy_in = sorted({proj for (n, proj) in activity if n == name}, key=lambda proj: (-activity[(name, proj)], proj))
+        rows.append((total, -sum(activity[(name, proj)] for proj in busy_in), name, busy_in))
+    for total, _, name, busy_in in sorted(rows):
+        gap = ""
+        if expected and total < expected:
+            gap = f" ({_hours(expected - total)} short)"
+        elif expected and total > expected:
+            gap = f" ({_hours(total - expected)} over)"
+        where = sorted(((proj, m) for (n, proj), m in logged.items() if n == name and m), key=lambda x: (-x[1], x[0]))
+        if where:
+            detail = ": " + ", ".join(f"{proj} {_hours(m)}" for proj, m in where)
+        elif busy_in:
+            n_changes = sum(activity[(name, proj)] for proj in busy_in)
+            detail = f". Active in {', '.join(busy_in)} ({_plural(n_changes, 'change')} and comments) but no effort logged"
+        else:
+            detail = ""
+        lines.append(f"- **{name}**: {_hours(total) if total else '0m'} logged of {_hours(expected)} expected{gap}{detail}")
 
     # ---- time logged
     lines += ["", "## Time logged in Jira"]

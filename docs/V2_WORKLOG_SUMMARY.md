@@ -165,6 +165,10 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
 * **Daily (17:30):** what happened in Jira that day, today included. **Weekly (Friday 17:45):** Monday through that day.
 * **What it says:** today's changes by person; per project the issues by status (to do, in progress, done), who changed what (with the fields), status changes with who and when, what was
   created and resolved, comments, who has what assigned, and the time logged. Apps and automations are shown as "(app)".
+* **Effort is shown for each person and each project.** Each active project has a line "Effort logged here": who logged hours in it, and who was active there (changing or commenting) **without logging any**.
+  A section "Effort logged in Jira, against the day" lists every person who was active or logged time, with the hours logged against the project's expected day (8h by default, counting the working days
+  that have started), the shortfall or excess, the hours per project, and, when they logged nothing, which projects they were active in. Only time logged in Jira is counted; hours kept in timesheets are not
+  (and at DT3 almost nobody logs time in Jira, so today most people show 0 logged). Apps are not counted as people.
 * **Approval and posting are as for any report by default:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
 * **To publish with no approval at all,** put `require_approval: false` under `publish:`. Every report is then approved automatically (the audit trail says `system:auto-approve`) and posted as soon as it is made,
   daily and weekly. Two things still wait for a person: a report made up more than 6 hours late after the worker was stopped, and a work-record report with unreadable records. The worker's `--check` prints

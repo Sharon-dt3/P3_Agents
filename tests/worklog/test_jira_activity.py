@@ -408,3 +408,104 @@ def test_half_hours_are_shown_as_hours_and_minutes():
     target = issue("CNP-1", title="Design")
     fake = FakeJira([target], worklogs=[worklog_for(target, 1, day=20, seconds=5400)])
     assert "- **Worker One** in CNP: 1h 30m on 1 issue (Tue 20 Oct 1h 30m)" in report(fake)
+
+
+# ---- effort logged, by person and by project
+
+
+def _day(fake):
+    return report(fake, first=THU, last=THU)
+
+
+def test_someone_active_in_a_project_who_logged_nothing_is_named_with_the_hours_they_are_short():
+    issues = [issue("RSA-1", histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"), ("Link", "", "x"))], comments=[remark(stamp(22, "10:00"), "Vijai")])]
+    text = _day(FakeJira(issues))
+    assert "## Effort logged in Jira, against the day" in text
+    assert "Expected: 8h a day for 1 working day (8h). Only time logged in Jira is counted here; hours kept in timesheets are not." in text
+    assert "- **Vijai**: 0m logged of 8h expected (8h short). Active in RSA (3 changes and comments) but no effort logged" in text
+
+
+def test_hours_logged_are_shown_per_project_against_the_day_with_the_shortfall():
+    rsa = issue("RSA-1", histories=[change(stamp(22), "Vijai", ("summary", "a", "b"))])
+    cnp = issue("CNP-1", title="Design")
+    fake = FakeJira([rsa, cnp], worklogs=[worklog_for(cnp, 1, name="Vijai", day=22, seconds=10800), worklog_for(rsa, 2, name="Vijai", day=22, seconds=7200)])
+    assert "- **Vijai**: 5h logged of 8h expected (3h short): CNP 3h, RSA 2h" in _day(fake)
+
+
+def test_exactly_a_full_day_has_no_shortfall_and_more_than_a_day_is_shown_as_over():
+    cnp = issue("CNP-1", title="Design")
+    full = FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Ann", day=22, seconds=28800)])
+    assert "- **Ann**: 8h logged of 8h expected: CNP 8h" in _day(full)
+    over = FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Ann", day=22, seconds=36000)])
+    assert "- **Ann**: 10h logged of 8h expected (2h over): CNP 10h" in _day(over)
+
+
+def test_each_project_says_who_logged_effort_there_and_who_was_active_without_logging():
+    cnp = issue("CNP-1", title="Design", histories=[change(stamp(22), "Ann", ("summary", "a", "b")), change(stamp(22), "Bob", ("summary", "a", "b"), ("Link", "", "x"))])
+    fake = FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Ann", day=22, seconds=14400)])
+    text = _day(fake)
+    assert "  - Effort logged here: Ann 4h; active here without logging any: Bob" in text
+
+
+def test_a_project_where_nobody_logged_effort_says_so_and_who_was_active():
+    a = issue("RSA-1", histories=[change(stamp(22), "Vijai", ("a", "", "b"), ("c", "", "d")), change(stamp(22), "Bishmika", ("a", "", "b"))])
+    assert "  - Effort logged here: none; active here without logging any: Vijai, Bishmika" in _day(FakeJira([a]))
+    quiet = issue("JDP-1", category="indeterminate")
+    assert "  - Effort logged here: none\n" in _day(FakeJira([quiet]))
+
+
+def test_a_project_with_time_logged_counts_as_active_even_with_no_other_changes():
+    cnp = issue("CNP-1", title="Design")
+    text = _day(FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Ann", day=22)]))
+    assert "## Projects with activity (1 of 1)" in text and "  - Effort logged here: Ann 4h" in text
+
+
+def test_people_who_logged_time_but_changed_nothing_are_listed_too():
+    cnp = issue("CNP-1", title="Design")
+    assert "- **Quiet Person**: 4h logged of 8h expected (4h short): CNP 4h" in _day(FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Quiet Person", day=22)]))
+
+
+def test_apps_are_not_people_who_owe_effort():
+    robot = change(stamp(22), "Automation for Jira", ("labels", "", "x"), kind="app")
+    text = _day(FakeJira([issue("RSA-1", histories=[robot])]))
+    effort = text.split("## Effort logged")[1].split("## Time logged")[0]
+    assert "- Nobody was active in Jira, and nobody logged time." in effort
+    assert "Automation for Jira" not in effort
+
+
+def test_the_people_with_the_least_effort_logged_come_first():
+    cnp = issue("CNP-1", title="Design", histories=[change(stamp(22), "Zed", ("a", "", "b")), change(stamp(22), "Amy", ("a", "", "b"))])
+    fake = FakeJira([cnp], worklogs=[worklog_for(cnp, 1, name="Amy", day=22, seconds=3600)])
+    text = _day(fake).split("## Effort logged")[1].split("## Time logged")[0]
+    assert text.index("**Zed**") < text.index("**Amy**")
+
+
+def test_the_expected_hours_are_counted_for_working_days_that_have_started():
+    issues = [issue("RSA-1", histories=[change(stamp(21), "Vijai", ("a", "", "b"))])]
+    four_days = report(FakeJira(issues), first=MON, last=date(2026, 10, 25))  # a week that runs to Sunday, read on Thursday
+    assert "Expected: 8h a day for 4 working days (32h)." in four_days
+    assert "0m logged of 32h expected (32h short)" in four_days
+
+
+def test_the_weekend_and_listed_holidays_are_not_expected_days():
+    saturday = date(2026, 10, 24)
+    fake = FakeJira([issue("RSA-1")])
+    summary = read(fake, first=date(2026, 10, 23), last=saturday)
+    summary.today = saturday
+    text = render_activity(summary)
+    assert "Expected: 8h a day for 1 working day (8h)." in text  # Friday counts, Saturday does not
+    holiday = render_activity(summary, non_working_dates=frozenset({date(2026, 10, 23)}))
+    assert "for 0 working days (0m)." in holiday and "0m logged of 0m expected" not in holiday  # nobody is listed, and nothing is expected
+
+
+def test_the_projects_own_working_days_and_daily_hours_are_used():
+    issues = [issue("RSA-1", histories=[change(stamp(22), "Vijai", ("a", "", "b"))])]
+    summary = read(FakeJira(issues), first=THU, last=THU)
+    text = render_activity(summary, working_days=("Thu",), expected_minutes=420)
+    assert "Expected: 7h a day for 1 working day (7h)." in text and "0m logged of 7h expected (7h short)" in text
+    off = render_activity(summary, working_days=("Mon",), expected_minutes=420)
+    assert "for 0 working days (0m)." in off and "0m logged of 0m expected." in off
+
+
+def test_nobody_active_and_nobody_logging_is_stated_not_left_blank():
+    assert "- Nobody was active in Jira, and nobody logged time." in _day(FakeJira([issue("RSA-1")]))
