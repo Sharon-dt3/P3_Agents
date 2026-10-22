@@ -208,3 +208,34 @@ def test_the_preview_shrinks_section_headings_but_the_exact_text_does_not_change
     exact = next(t.value for t in at.text if "Ann" in t.value)
     assert exact.startswith("**Project P: time recorded on Mon 12 Oct**")
     assert "\n## Recorded a full day (1)" in exact
+
+
+# ---- the same page, inside the P1 dashboard
+
+
+PAGES = Path(__file__).resolve().parents[2] / "app" / "pages"
+P1_DASHBOARD = Path(__file__).resolve().parents[2] / "app" / "approval_dashboard.py"
+
+
+def test_the_p1_dashboard_picks_up_the_work_record_page_from_the_pages_folder():
+    from streamlit.runtime.pages_manager import PagesManager
+    from streamlit.source_util import page_icon_and_name
+
+    assert PagesManager(str(P1_DASHBOARD)).uses_pages_directory  # Streamlit sees app/pages next to the dashboard's own script
+    assert [f.name for f in PAGES.glob("*.py")] == ["Work-record_reports.py"]
+    assert page_icon_and_name(PAGES / "Work-record_reports.py")[1] == "Work-record_reports"  # the sidebar shows it with the underscore as a space
+
+
+def test_the_work_record_page_inside_the_dashboard_is_the_same_page_and_shows_waiting_reports(env):
+    config = write_project(env)
+    init_db(str(env / "data" / "worklog.db"))
+    job.run_daily_report(config, FixedSource(), MON, publisher=RecordingPublisher(), db_path=str(env / "data" / "worklog.db"))
+    at = AppTest.from_file(str(PAGES / "Work-record_reports.py"), default_timeout=30).run()
+    assert not at.exception
+    assert at.title[0].value == "Work-record reports: approvals"
+    assert any("p: daily report for 2026-10-12" in sub.value for sub in at.subheader)
+
+
+def test_the_page_works_alone_too(env):
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception and at.title[0].value == "Work-record reports: approvals"

@@ -68,6 +68,11 @@ blocked by it. It calls the same code as the command below, so a decision made i
 * **Each project names its sources** in its settings file (`jira`, `azure_devops`, `excel`, or `mock`), each with its own section. Credentials are
   never in the file: it names the secret, and the secret is read from `.env` or the environment.
 
+**The same page inside the P1 dashboard.** `app/pages/Work-record_reports.py` makes V2's approvals a page in the sidebar of P1's own dashboard, with no change to
+P1's file: start `uv run streamlit run app/approval_dashboard.py` and Streamlit lists every script in `app/pages/`. It is the same page, so it behaves identically, and it
+keeps V2's own database and settings (`WORKLOG_DB_PATH`, `WORKLOG_PROJECTS_DIR`, `WORKLOG_SHADOW_FILE`, `WORKLOG_APPROVER_ID`), separate from P1's. The standalone command above
+still works. P2's dashboard is in another repository with its own database, so it is not part of this.
+
 ## First real post: the teams-agent-test channel
 
 `config/projects/v2-teams-test.yaml` is a test project that posts to the real teams-agent-test channel. Its records are invented and its report title says
