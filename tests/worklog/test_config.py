@@ -113,3 +113,17 @@ def test_a_timezone_that_is_not_an_exact_database_name_is_a_clear_error_never_a_
 @pytest.mark.parametrize("name", ["Asia/Colombo", "Asia/Kolkata", "America/New_York", "Europe/London", "UTC"])
 def test_exact_timezone_names_are_accepted(name):
     assert parse_project_config(project_data(timezone=name)).timezone == name
+
+
+def test_require_task_is_off_unless_the_excel_section_turns_it_on():
+    files = [{"path": "a.xlsx", "template": "t.yaml"}]
+    assert parse_project_config(project_data(sources=["excel"], excel={"files": files})).require_task is False
+    assert parse_project_config(project_data(sources=["excel"], excel={"files": files, "require_task": True})).require_task is True
+    assert parse_project_config(project_data(sources=["excel"], excel={"files": files, "require_task": False})).require_task is False
+    assert parse_project_config(project_data()).require_task is False
+
+
+@pytest.mark.parametrize("value", ["yes", 1, "true", None])
+def test_require_task_must_be_true_or_false(value):
+    with pytest.raises(ConfigError, match="'require_task' must be true or false"):
+        parse_project_config(project_data(sources=["excel"], excel={"files": [{"path": "a.xlsx", "template": "t.yaml"}], "require_task": value}))

@@ -5,6 +5,7 @@ Time is whole minutes, never floats, so sums are exact and a 7h 30m day is never
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -49,6 +50,13 @@ class WorkEntry:
     @property
     def key(self) -> tuple[str, str]:
         return (self.source, self.entry_id)
+
+    @property
+    def label(self) -> str:
+        """What a report shows for the entry: the description, with the ticket number in front unless the description already holds it."""
+        if self.task_key and not re.search(rf"(?<!\w){re.escape(self.task_key)}(?!\w)", self.description, re.IGNORECASE):
+            return f"{self.task_key}: {self.description}"
+        return self.description
 
 
 @dataclass(frozen=True)

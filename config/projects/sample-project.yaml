@@ -21,6 +21,7 @@ mock:
 #   project: Your Project
 #   area_path: Your Project\\Team A     # optional
 # excel:
+#   require_task: true      # the report lists Excel rows whose ticket (PBI) cell is empty, by person. Rows are still counted
 #   files:
 #     - path: timesheets/team-timesheet.xlsx
 #       template: config/timesheets/example-timesheet.yaml

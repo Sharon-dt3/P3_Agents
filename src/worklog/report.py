@@ -68,7 +68,7 @@ def _entry_line(config: ProjectConfig, entry: WorkEntry) -> str:
     if is_late(config, entry):
         marks.append(f"added after the {config.daily_report_time} report")
     suffix = f" · {' · '.join(marks)}" if marks else ""
-    return f"  - {fmt(entry.minutes)} · {_clip(entry.description)} ({_link(entry)}){suffix}"
+    return f"  - {fmt(entry.minutes)} · {_clip(entry.label)} ({_link(entry)}){suffix}"
 
 
 def _person_lines(config: ProjectConfig, person: PersonDay) -> list[str]:
@@ -89,7 +89,24 @@ def _unmatched_lines(entries: tuple[WorkEntry, ...]) -> list[str]:
         return [*lines, "- none"]
     lines.append("These are shown so nothing is silently dropped. Add the identity to the project's people to count them.")
     for e in entries:
-        lines.append(f"- {e.identity!r} on {_day_label(e.work_date)}: {fmt(e.minutes)} · {_clip(e.description)} ({_link(e)})")
+        lines.append(f"- {e.identity!r} on {_day_label(e.work_date)}: {fmt(e.minutes)} · {_clip(e.label)} ({_link(e)})")
+    return lines
+
+
+def _missing_task_lines(config: ProjectConfig, entries: Sequence[WorkEntry]) -> list[str]:
+    """For a project that expects every Excel row to name its ticket: the rows that do not, by person. Empty when the project does not ask for it."""
+    if not config.require_task:
+        return []
+    missing = [e for e in entries if e.source == "excel" and not e.task_key]
+    lines = ["", f"## Excel rows with no ticket number ({len(missing)})"]
+    if not missing:
+        return [*lines, "- none"]
+    lines.append("The ticket (PBI) column is empty on these rows, so it is not clear what the time was spent on. They are counted above.")
+    by_person: dict[str, list[WorkEntry]] = {}
+    for e in missing:
+        by_person.setdefault(e.identity_display or e.identity, []).append(e)
+    for name, rows in sorted(by_person.items()):
+        lines.append(f"- {name}: {len(rows)} row(s), {fmt(sum(e.minutes for e in rows))}")
     return lines
 
 
@@ -164,8 +181,8 @@ def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Seque
         if p.recorded_minutes:
             lines.extend(_person_lines(config, p))
 
-    lines += ["", *_unmatched_lines(breakdown.unmatched), "", *_problem_lines(problems)]
     shown = [e for p in breakdown.people for e in p.entries]
+    lines += ["", *_unmatched_lines(breakdown.unmatched), *_missing_task_lines(config, shown), "", *_problem_lines(problems)]
     lines += _footer_notes(shown)
     return "\n".join(lines) + "\n"
 
@@ -216,9 +233,9 @@ def render_weekly(config: ProjectConfig, week: WeekBreakdown, problems: Sequence
         names = {p.person_id: p.display_name for p in week.people}
         owner = {e.key: names[p.person_id] for d in week.days for p in d.people for e in p.entries}
         for e in late:
-            lines.append(f"- {owner[e.key]}, {_day_label(e.work_date)}: {fmt(e.minutes)} · {_clip(e.description)} ({_link(e)})")
+            lines.append(f"- {owner[e.key]}, {_day_label(e.work_date)}: {fmt(e.minutes)} · {_clip(e.label)} ({_link(e)})")
 
-    lines += ["", *_unmatched_lines(week.unmatched), "", *_problem_lines(problems)]
+    lines += ["", *_unmatched_lines(week.unmatched), *_missing_task_lines(config, shown), "", *_problem_lines(problems)]
     lines += _footer_notes(shown)
     return "\n".join(lines) + "\n"
 

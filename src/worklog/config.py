@@ -61,6 +61,7 @@ class ProjectConfig:
     azure_devops: AzureDevOpsSettings | None = None
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
+    require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
     alert_after_minutes: int = 120  # a run that has not happened this long after its time is reported as missed
@@ -284,6 +285,15 @@ def _parse_azure_devops(raw, where: str, timezone: str) -> AzureDevOpsSettings |
     return AzureDevOpsSettings(organization_url=_web_address(raw, "organization_url", where), project=project, timezone=timezone, **options)
 
 
+def _parse_require_task(raw, where: str) -> bool:
+    if raw is None or "require_task" not in _mapping(raw, f"{where} excel"):
+        return False
+    value = raw["require_task"]
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} excel: 'require_task' must be true or false, got {value!r}")
+    return value
+
+
 def _parse_excel(raw, where: str) -> tuple[tuple[str, str], ...]:
     if raw is None:
         return ()
@@ -403,6 +413,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),
+        require_task=_parse_require_task(data.get("excel"), where),
         report_for=report_for,
         alert_channel_id=alert_channel,
         alert_after_minutes=alert_minutes,

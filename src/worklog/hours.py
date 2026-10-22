@@ -133,7 +133,7 @@ def breakdown_for_week(config: ProjectConfig, entries: list[WorkEntry], last_day
         minutes_by_task: dict[str, int] = defaultdict(int)
         for pd in person_days:
             for entry in pd.entries:
-                minutes_by_task[entry.description] += entry.minutes
+                minutes_by_task[entry.label] += entry.minutes
         tasks = tuple(sorted(minutes_by_task.items(), key=lambda item: (-item[1], item[0])))
         own_zone = person.timezone if person.timezone and person.timezone != config.timezone else None
         people.append(PersonWeek(person.person_id, person.display_name, person_days, tasks, own_zone))

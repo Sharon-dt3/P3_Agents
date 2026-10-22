@@ -168,8 +168,13 @@ What the real file showed, and what V2 does about it:
   (`weekday: Day`), V2 settles each such date by the day name: the reading that falls on that weekday is used. If neither reading fits, both fit, or the day name is
   missing, the row is **reported as unreadable** (so the report is marked Incomplete), never guessed. Dates with a day above 12 cannot be swapped and are used as written,
   even if the day name beside them is mistyped.
-* **The sheet does not say which project the time was spent on.** There is a `PBI` column, empty in the sample. A person's hours therefore count for whichever
-  project lists their file, in full. Someone on two projects cannot be split.
+* **The PBI column is meant to be filled in** with the ticket number from the backlog (DT3's rule; it was empty in the sample). V2 keeps it as the row's ticket and
+  **shows it on every report line** (`48213: Fixed the login`). A project can turn on `require_task: true` under `excel:` in its settings file, and the report then adds
+  a section, "Excel rows with no ticket number", counting the rows each person left empty. The rows are still counted, and the report is not marked Incomplete: it is
+  a note, not an unreadable record. Only Excel rows are checked, because Jira and Azure DevOps entries always belong to a ticket.
+* **Which project a ticket belongs to is not worked out yet.** Until then, all of a person's hours count for whichever project lists their file, so someone on two projects
+  cannot be split. Ticket numbers from Azure DevOps are numbered across the whole organisation, so a number alone does not say the project. Telling needs a lookup in
+  Azure DevOps (the work item's project or area path), which waits for access, or a list of ticket numbers kept by hand in the project file.
 * **The sheet has no "when was this filled in".** A row has a date and hours, not a time it was entered. V2 cannot tell a row entered the same day from one filled in at
   month end, so the "added after the daily report" marker cannot work for Excel yet. If people fill the month in at the end, the daily report will show them as recording
   nothing until then, and the weekly report is the more meaningful one.

@@ -136,3 +136,112 @@ def test_the_standing_sentence_names_only_the_sources_the_project_reads():
 def test_the_standing_sentence_is_the_same_in_the_weekly_report_and_keeps_its_caution():
     assert _note_for("excel", weekly=True) == _note_for("excel")
     assert "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record." in _note_for("excel")
+
+
+# ---- the ticket (PBI) on each line, and the note for rows that have none
+
+
+def _excel_entry(identity, day, minutes, *, task=None, description="Did a thing", display=None):
+    entry = make_entry(identity, day, minutes, source="excel", description=description)
+    from dataclasses import replace
+
+    return replace(entry, task_key=task, identity_display=display or identity)
+
+
+def _excel_config(**excel):
+    return parse_project_config(
+        project_data(
+            sources=["excel"],
+            excel={"files": [{"path": "a.xlsx", "template": "t.yaml"}], **excel},
+            people=[
+                {"person_id": "ann", "display_name": "Ann", "identities": {"excel": ["Ann P"]}},
+                {"person_id": "bob", "display_name": "Bob", "identities": {"excel": ["Bob B"]}},
+            ],
+        )
+    )
+
+
+def test_an_entry_label_puts_the_ticket_in_front_unless_the_description_already_has_it():
+    from worklog.models import WorkEntry
+
+    def entry(task, description):
+        return WorkEntry("1", "excel", "x", MON, 60, description, "ref", task_key=task)
+
+    assert entry("48213", "Fixed the login").label == "48213: Fixed the login"
+    assert entry(None, "Fixed the login").label == "Fixed the login"
+    assert entry("PROJ-1", "PROJ-1 Login page").label == "PROJ-1 Login page"
+    assert entry("proj-1", "PROJ-1 Login page").label == "PROJ-1 Login page"  # case does not matter
+    assert entry("123", "Task 123 Login").label == "Task 123 Login"
+    assert entry("12", "Task 123 Login").label == "12: Task 123 Login"  # 12 is not the whole number 123
+    assert entry("PROJ-1", "PROJ-10 Other thing").label == "PROJ-1: PROJ-10 Other thing"
+    assert entry("48213", "see (48213)").label == "see (48213)"  # punctuation next to it is fine
+
+
+def test_the_daily_report_shows_the_ticket_on_the_line():
+    cfg = _excel_config()
+    text = render_daily(cfg, breakdown_for_day(cfg, [_excel_entry("Ann P", MON, 480, task="48213", description="Fixed the login")], MON))
+    assert "  - 8h · 48213: Fixed the login ([excel](" in text
+
+
+def test_the_weekly_report_shows_the_ticket_and_keeps_two_tickets_with_the_same_text_apart():
+    cfg = _excel_config()
+    entries = [
+        _excel_entry("Ann P", MON, 240, task="100", description="Review"),
+        _excel_entry("Ann P", TUE, 240, task="200", description="Review"),
+        _excel_entry("Ann P", FRI, 60, task="100", description="Review"),
+    ]
+    text = render_weekly(cfg, breakdown_for_week(cfg, entries, FRI))
+    assert "  - 5h · 100: Review" in text  # the same ticket and text add up
+    assert "  - 4h · 200: Review" in text  # another ticket with the same text does not
+
+
+def test_a_record_that_matches_nobody_shows_its_ticket_too():
+    cfg = _excel_config()
+    text = render_daily(cfg, breakdown_for_day(cfg, [_excel_entry("Stranger", MON, 60, task="999", description="Mystery")], MON))
+    assert "'Stranger' on Mon" in text and "999: Mystery" in text
+
+
+def test_a_project_that_does_not_ask_for_tickets_has_no_such_section():
+    cfg = _excel_config()
+    text = render_daily(cfg, breakdown_for_day(cfg, [_excel_entry("Ann P", MON, 480)], MON))
+    assert "no ticket number" not in text
+
+
+def test_a_project_that_asks_for_tickets_lists_the_rows_without_one_by_person():
+    cfg = _excel_config(require_task=True)
+    entries = [
+        _excel_entry("Ann P", MON, 240, display="Ann Perera"),
+        _excel_entry("Ann P", MON, 180, display="Ann Perera"),
+        _excel_entry("Ann P", MON, 60, task="48213", display="Ann Perera"),
+        _excel_entry("Bob B", MON, 480, display="Bob Bandara"),
+    ]
+    text = render_daily(cfg, breakdown_for_day(cfg, entries, MON))
+    assert "## Excel rows with no ticket number (3)" in text
+    assert "- Ann Perera: 2 row(s), 7h" in text
+    assert "- Bob Bandara: 1 row(s), 8h" in text
+    assert "They are counted above." in text
+    assert text.index("no ticket number") < text.index("## Records that could not be read")
+    assert "Incomplete" not in text  # a missing ticket is a note, not an unreadable record
+
+
+def test_when_every_row_has_its_ticket_the_section_says_none():
+    cfg = _excel_config(require_task=True)
+    text = render_daily(cfg, breakdown_for_day(cfg, [_excel_entry("Ann P", MON, 480, task="48213")], MON))
+    assert "## Excel rows with no ticket number (0)\n- none" in text
+
+
+def test_only_excel_rows_are_expected_to_name_a_ticket():
+    entries = [make_entry("Ann P", MON, 480, source="jira", description="no key on this one")]
+    people = [{"person_id": "ann", "display_name": "Ann", "identities": {"jira": ["Ann P"]}}]
+    excel = {"require_task": True, "files": [{"path": "a.xlsx", "template": "t.yaml"}]}
+    cfg = parse_project_config(project_data(sources=["jira", "excel"], excel=excel, people=people))
+    text = render_daily(cfg, breakdown_for_day(cfg, entries, MON))
+    assert "## Excel rows with no ticket number (0)" in text
+
+
+def test_the_weekly_report_has_the_same_section():
+    cfg = _excel_config(require_task=True)
+    entries = [_excel_entry("Ann P", MON, 480, display="Ann Perera"), _excel_entry("Ann P", TUE, 480, task="1", display="Ann Perera")]
+    text = render_weekly(cfg, breakdown_for_week(cfg, entries, FRI))
+    assert "## Excel rows with no ticket number (1)" in text and "- Ann Perera: 1 row(s), 8h" in text
+    assert text.index("no ticket number") < text.index("## Records that could not be read")
