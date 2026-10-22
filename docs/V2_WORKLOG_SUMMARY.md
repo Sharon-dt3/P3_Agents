@@ -151,6 +151,33 @@ Settings are optional, in the project file:
 It prints each open problem, announces the new ones, and exits 1 while any problem is open, so a scheduler (cron, or a scheduled task on another
 machine that can see the same database) can run it every 15 minutes or so and flag a failure. The running worker also checks every 10 minutes by itself.
 
+## Excel timesheets (tried on a real one)
+
+The Excel reader has been run on one real DT3 employee timesheet: the monthly timesheet, one sheet per month, with the employee's name in cell D2, a header block
+above the table, and one row per working day. Its layout is in `config/timesheets/monthly-employee-timesheet.yaml`. The file itself is not in the repository.
+
+    uv run python scripts/worklog_check_excel.py --file "<the timesheet>.xlsx" --template config/timesheets/monthly-employee-timesheet.yaml
+
+It prints the row count, the name the sheet gives the employee (what goes under `identities: excel:`), the dates, hours per month, and any row it could not read.
+It never prints the task text. On the real timesheet it counted 22 rows on 22 distinct weekdays, 176 hours, which is the total the sheet itself shows.
+
+What the real file showed, and what V2 does about it:
+
+* **Dates can come out swapped.** `1/9/2026` typed day-first into an Excel set to month-first becomes 9 January, whenever the day is 12 or less, and the cell looks like a
+  normal date. Without a fix, 8 of that sheet's 22 days (64 hours) were silently outside September, with no warning. If the template names the sheet's day-name column
+  (`weekday: Day`), V2 settles each such date by the day name: the reading that falls on that weekday is used. If neither reading fits, both fit, or the day name is
+  missing, the row is **reported as unreadable** (so the report is marked Incomplete), never guessed. Dates with a day above 12 cannot be swapped and are used as written,
+  even if the day name beside them is mistyped.
+* **The sheet does not say which project the time was spent on.** There is a `PBI` column, empty in the sample. A person's hours therefore count for whichever
+  project lists their file, in full. Someone on two projects cannot be split.
+* **The sheet has no "when was this filled in".** A row has a date and hours, not a time it was entered. V2 cannot tell a row entered the same day from one filled in at
+  month end, so the "added after the daily report" marker cannot work for Excel yet. If people fill the month in at the end, the daily report will show them as recording
+  nothing until then, and the weekly report is the more meaningful one.
+* **The cells at the top can be wrong** (the sample's "Timesheet Month" cell said August on a September sheet). V2 does not use them; it uses the dates in the rows.
+
+Getting every employee's file to the agent is not built. The plan is a shared SharePoint folder per team that the agent can read, with read access to only that
+folder, rather than reading every person's OneDrive. This needs an administrator to approve the permission.
+
 ## Rules the agent follows
 
 * **Recorded, not worked.** The report says what people entered. It never says what anyone worked, and it says so at the top.
@@ -165,8 +192,8 @@ machine that can see the same database) can run it every 15 minutes or so and fl
 
 ## Not built yet
 
-* **The real connectors.** Jira worklogs, Azure DevOps time and Excel timesheets. Research is done; the open questions are in
-  the list below.
+* **The real connectors for Jira and Azure DevOps**, and **fetching Excel files from OneDrive or SharePoint** (the Excel reader itself has been run on one real
+  timesheet). Research is done; the open questions are in the list below.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
 * **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
   Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.
@@ -176,7 +203,7 @@ machine that can see the same database) can run it every 15 minutes or so and fl
 
 1. Is DT3's Jira Cloud or Data Center, and is Tempo used? (With Tempo, Jira's own API shows the wrong author.)
 2. Does Azure DevOps use a time-tracking extension such as 7pace, or only the Completed Work field?
-3. Where do the Excel timesheets live, and what do they look like? Sample files with names removed are needed.
+3. Where do the Excel timesheets live, and do all employees use the same monthly layout? (One real sample is done; more would confirm it.) Do people fill them in daily or at month end?
 4. Who sees the report: a manager only, or the project channel?
 5. Where does leave and holiday information come from?
 6. How is time counted when a person records the same work in two sources?

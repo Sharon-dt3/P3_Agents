@@ -30,10 +30,7 @@ from worklog.models import (
 
 DESCRIPTION_LIMIT = 140
 TASKS_PER_PERSON_IN_WEEK = 5
-NOTE = (
-    "This lists what people recorded in Jira, Azure DevOps and the Excel timesheets. It does not say what anyone worked: "
-    "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record."
-)
+SOURCE_NAMES = {"jira": "Jira", "azure_devops": "Azure DevOps", "excel": "the Excel timesheets", "mock": "the sample records"}
 DERIVED_NOTE = (
     "Derived: this time is worked out from changes to a work item's Completed Work, so the person and the day are those of the "
     "edit, not necessarily of the work."
@@ -109,8 +106,18 @@ def _problem_lines(problems: Sequence[SourceProblem]) -> list[str]:
 TIMEZONE_NOTE = "Each person's day is counted in their own timezone, shown next to their name."
 
 
-def _header(title: str, problems: Sequence[SourceProblem], zones: bool = False) -> list[str]:
-    lines = [f"**{title}**", "", NOTE]
+def _note(config: ProjectConfig) -> str:
+    """The standing sentence under the title. It names only the sources this project reads, so an Excel-only project does not mention Jira."""
+    names = [SOURCE_NAMES.get(source, source) for source in config.sources]
+    where = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (
+        f"This lists what people recorded in {where}. It does not say what anyone worked: "
+        "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record."
+    )
+
+
+def _header(title: str, problems: Sequence[SourceProblem], config: ProjectConfig, zones: bool = False) -> list[str]:
+    lines = [f"**{title}**", "", _note(config)]
     if zones:
         lines += ["", TIMEZONE_NOTE]  # bold, not "# ": Teams shows a single-hash heading as plain text with the hash in front
     if problems:
@@ -123,7 +130,7 @@ def _footer_notes(entries: list[WorkEntry]) -> list[str]:
 
 
 def render_daily(config: ProjectConfig, breakdown: DayBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
-    lines = _header(f"{config.display_name}: time recorded on {_day_label(breakdown.day)}", problems, any(p.timezone for p in breakdown.people))
+    lines = _header(f"{config.display_name}: time recorded on {_day_label(breakdown.day)}", problems, config, any(p.timezone for p in breakdown.people))
 
     full = breakdown.with_status(FULL)
     lines.append(f"## Recorded a full day ({len(full)})")
@@ -177,7 +184,7 @@ def _day_cell(person: PersonDay) -> str:
 
 def render_weekly(config: ProjectConfig, week: WeekBreakdown, problems: Sequence[SourceProblem] = ()) -> str:
     span = f"{_day_label(week.first_day)} to {_day_label(week.last_day)}"
-    lines = _header(f"{config.display_name}: time recorded, {span}", problems, any(p.timezone for p in week.people))
+    lines = _header(f"{config.display_name}: time recorded, {span}", problems, config, any(p.timezone for p in week.people))
     lines.append("## Each person against the expected days")
     for person in week.people:
         expected = person.expected_minutes

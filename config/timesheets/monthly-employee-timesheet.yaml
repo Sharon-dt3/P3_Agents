@@ -1,0 +1,22 @@
+# The monthly timesheet an employee fills in (one sheet per month, the employee's name in a cell at the top, one row per working day).
+# Written from a real DT3 timesheet; the file itself is not kept in the repository.
+template_id: monthly-employee-timesheet
+
+# Every visible sheet is read, so a workbook with one sheet per month works.
+
+# The row that holds the headers (the rows above hold the employee's name, month, business days and totals, and are not time).
+header_row: 11
+
+columns:
+  date: Timesheet Date
+  weekday: Day            # settles dates Excel read with the day and month swapped (see the note in the reader). Remove it if the sheet has no day names
+  hours: No of Hours
+  description: Day Summary
+  task: PBI               # the work item the time belongs to; often left empty
+
+# The employee's name is one cell at the top, not a column.
+person_cell: D2
+
+hours_format: decimal
+# Text dates are written day/month/year.
+date_formats: ["%d/%m/%Y"]

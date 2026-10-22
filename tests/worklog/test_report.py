@@ -116,3 +116,23 @@ def test_the_title_is_bold_not_a_single_hash_heading_because_teams_shows_that_as
         first = text.splitlines()[0]
         assert first.startswith("**Project P: time recorded") and first.endswith("**")
         assert not any(line.startswith("# ") for line in text.splitlines())
+
+
+def _note_for(*sources, weekly=False):
+    cfg = parse_project_config(project_data(sources=list(sources), mock={"entries": "x.json"} if "mock" in sources else None))
+    entries = []
+    text = render_weekly(cfg, breakdown_for_week(cfg, entries, FRI)) if weekly else render_daily(cfg, breakdown_for_day(cfg, entries, MON))
+    return next(line for line in text.splitlines() if line.startswith("This lists what people recorded in"))
+
+
+def test_the_standing_sentence_names_only_the_sources_the_project_reads():
+    assert _note_for("excel").startswith("This lists what people recorded in the Excel timesheets. It does not say")
+    assert _note_for("jira").startswith("This lists what people recorded in Jira. It does not say")
+    assert _note_for("jira", "excel").startswith("This lists what people recorded in Jira and the Excel timesheets. It does not say")
+    assert _note_for("jira", "azure_devops", "excel").startswith("This lists what people recorded in Jira, Azure DevOps and the Excel timesheets. It does not say")
+    assert _note_for("mock").startswith("This lists what people recorded in the sample records. It does not say")
+
+
+def test_the_standing_sentence_is_the_same_in_the_weekly_report_and_keeps_its_caution():
+    assert _note_for("excel", weekly=True) == _note_for("excel")
+    assert "time that was not recorded, or was recorded elsewhere, is not counted. Every line links to its record." in _note_for("excel")

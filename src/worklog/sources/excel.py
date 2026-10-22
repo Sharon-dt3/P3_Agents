@@ -10,6 +10,11 @@ What happens to what is not understood, by size:
     report says it is incomplete, and the row is not counted.
   * A row that is empty, a total, or only notes: ignored, because it is not time.
 
+Dates typed day/month in a month/day Excel come out swapped (1 September becomes 9 January) whenever the day is 12 or less, and the cell looks like
+a perfectly good date. A template that names a `weekday` column settles each such date by the day name beside it: the reading that falls on that
+weekday is used. If neither reading fits, or both do, or the day name is missing, the row is reported rather than guessed. Dates with a day above 12
+cannot be swapped and are used as read.
+
 Entries are identified by file, sheet and row, so reading the same file twice counts once. Each entry carries a short fingerprint of
 the file's contents (source_version), so a report can say which version of a timesheet it used.
 """
@@ -153,6 +158,35 @@ def parse_date(value: Any, formats: tuple[str, ...]) -> date:
     raise _RowProblem(f"the date {text!r} does not match {' or '.join(formats)}")
 
 
+_WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def _weekday_of(label: Any) -> int | None:
+    return _WEEKDAYS.get(_text(label).casefold()[:3])
+
+
+def resolve_date(value: Any, formats: tuple[str, ...], weekday_label: Any = None, *, check_weekday: bool = False) -> date:
+    """The date in a cell. With check_weekday, a real Excel date that could have its day and month swapped is settled by the day name beside it."""
+    read_date = parse_date(value, formats)
+    if not check_weekday or not isinstance(value, date):  # text dates were read with the template's own format, so they are not swapped
+        return read_date
+    if read_date.day > 12 or read_date.day == read_date.month:  # the two readings are the same date, or the swapped one is not a date
+        return read_date
+    swapped = date(read_date.year, read_date.day, read_date.month)
+    wanted = _weekday_of(weekday_label)
+    shown = f"{read_date:%a %d %b %Y} or, if the day and month are swapped, {swapped:%a %d %b %Y}"
+    if wanted is None:
+        raise _RowProblem(f"the date could be {shown}, and the day name {_text(weekday_label)!r} cannot settle which")
+    as_read, as_swapped = read_date.weekday() == wanted, swapped.weekday() == wanted
+    if as_read and not as_swapped:
+        return read_date
+    if as_swapped and not as_read:
+        return swapped
+    if as_read and as_swapped:
+        raise _RowProblem(f"the date could be {shown}, and the day name {_text(weekday_label)!r} fits both")
+    raise _RowProblem(f"the date could be {shown}, and the day name {_text(weekday_label)!r} fits neither")
+
+
 def parse_minutes(value: Any, hours_format: str) -> int:
     if value is None or (isinstance(value, str) and not value.strip()):
         raise _RowProblem("the hours are empty (a formula that was never calculated also reads as empty)")
@@ -288,7 +322,7 @@ class ExcelTimesheetSource:
                 continue  # notes under the table: no date and no hours means no time
             where = f"{where_sheet}, row {row_number}"
             try:
-                work_date = parse_date(values["date"], template.date_formats)
+                work_date = resolve_date(values["date"], template.date_formats, values.get("weekday"), check_weekday="weekday" in index)
             except _RowProblem as exc:
                 problems.append(SourceProblem("excel", where, str(exc)))
                 continue
