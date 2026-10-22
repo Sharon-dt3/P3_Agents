@@ -201,4 +201,4 @@ def test_importing_a_script_never_reads_the_real_env_file(name):
 def test_a_person_who_is_not_found_alone_is_enough_to_make_the_check_fail(tmp_path):
     project(tmp_path, {"graph": {"people": [ANN, BOB], "folder": "Timesheets"}})
     code, text = run(check, tmp_path, secrets=EnvSecretProvider(SECRETS), transport=httpx.MockTransport(tenant_with_people()))
-    assert code == 1 and f"2. {BOB}: NOT FOUND" not in text and f"   2. {BOB}: NOT FOUND (" in text
+    assert code == 1 and f"   2. {BOB}: NOT FOUND (" in text
