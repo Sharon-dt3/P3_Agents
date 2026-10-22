@@ -195,6 +195,14 @@ matters more than that:
   August 2026, in two projects (CNP and JDP). **None in RSA, and none in the last 70 days.** For most projects the Jira source returns nothing, because there is
   nothing there to read, not because anything is broken.
 * **So the Excel timesheets are where DT3's time is recorded.** Jira is worth keeping as a source, but a project's report should not expect it.
+* **Checked end to end in shadow mode** on the one project with worklogs: for every person and every day, the connector's totals were identical to Jira's own raw data
+  (18 person-days, 184.5 hours, 0 problems). The report's links have the form `.../browse/CNP-113?focusedWorklogId=10140`. A project can list both `jira` and `excel`
+  as sources; one trial project did, and the Jira half simply returned nothing because that project has no worklogs.
+* **Real data is messier than sample data.** Time is often logged late, in bulk: the "added after the 17:30 report" marker fired on real worklogs. One person had 22 hours
+  recorded on a single day, another 12 hours and a 1-minute entry on the same ticket. V2 shows these as recorded ("Recorded a full day: 22h of 8h"); it does not yet flag an
+  implausibly long day or label "8h or more" more precisely.
+* **A timesheet attached to a project is counted for that project.** The trial attached one employee's timesheet to a project; its hours (which were for other work) were reported
+  under it, because a timesheet row has no project. This is the ticket-to-project question again.
 * **Not known:** whether worklogs in projects this account cannot browse exist (Jira omits them silently), and whether any team logs time in Tempo (a plug-in that keeps
   worklogs elsewhere). Both are worth asking.
 
