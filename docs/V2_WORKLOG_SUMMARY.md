@@ -202,6 +202,7 @@ folder, rather than reading every person's OneDrive. This needs an administrator
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
 * **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
   Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.
+* **Filling the team list automatically** (from Jira project roles, Azure DevOps team members or a roster file, with a person confirming). Today it is typed by hand per project.
 * **A supervisor that restarts a killed worker, and log rotation.** Alerts exist (see above), but nothing restarts the worker for you.
 
 ## Decisions to confirm with the lead
@@ -215,6 +216,6 @@ folder, rather than reading every person's OneDrive. This needs an administrator
 
 ## Lessons from the P1 review applied from the start
 
-Application or service-account sign-in rather than one person's token; names taken from the sources rather than hand-kept ID lists;
+Application or service-account sign-in rather than one person's token; names shown are the ones the sources give, **but the team list itself is still kept by hand** in each project file (see "Not built yet": filling it from Jira, Azure DevOps or a roster is not built, and the P1 review asked to avoid hand-kept lists);
 one generic worker rather than one script per project; no temporary test settings left in the config; a separate summary channel
 (`publish.target_channel_id`) and a mock publisher for shadow mode; no copy of raw records to a third-party service.
