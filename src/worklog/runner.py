@@ -36,9 +36,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from spine.config.calendar import WEEKDAY_NAMES, is_working_day
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
+from worklog import activity_job, job
 from worklog import alerts as alerting
-from worklog import job
-from worklog.config import ProjectConfig
+from worklog.config import JIRA_ACTIVITY, ProjectConfig
 from worklog.job import JobResult, Publisher
 from worklog.sources.base import WorkRecordSource
 
@@ -156,7 +156,10 @@ class Worker:
             result = JobResult(project_id, day.isoformat(), job.FAILED, f"cannot run, nothing was posted: {runtime.problem}")
         else:
             try:
-                if kind == DAILY:
+                if config.report == JIRA_ACTIVITY:
+                    run = activity_job.run_activity_daily if kind == DAILY else activity_job.run_activity_weekly
+                    result = run(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve, now=self._now())
+                elif kind == DAILY:
                     result = job.run_daily_report(
                         config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve
                     )
@@ -286,7 +289,10 @@ class Worker:
             c = rt.config
             state = "sources ready" if rt.source is not None else f"CANNOT START: {rt.problem}"
             lines.append(f"{c.project_id} ({c.timezone}): {state}")
-            if c.report_for == "previous_day":
+            if c.report == JIRA_ACTIVITY:
+                scope = f"projects {', '.join(c.jira.project_keys)}" if c.jira and c.jira.project_keys else "every project the Jira account can see"
+                lines.append(f"  Jira activity report for {scope}: daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}")
+            elif c.report_for == "previous_day":
                 lines.append(f"  reports are made the day after, about the day that has just ended in every timezone: daily at {c.daily_report_time} on {', '.join(_fire_days(c))}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")
             else:
                 lines.append(f"  daily at {c.daily_report_time} on {', '.join(c.working_days)}; weekly on {c.weekly_report_day} at {c.weekly_report_time}; sources: {', '.join(c.sources)}")

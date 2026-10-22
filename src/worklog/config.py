@@ -20,6 +20,8 @@ from worklog.sources.jira import JiraSettings
 
 DEFAULT_EXPECTED_MINUTES = 480
 KNOWN_SOURCES = ("jira", "azure_devops", "excel", "mock")
+WORK_RECORDS, JIRA_ACTIVITY = "work_records", "jira_activity"
+REPORTS = (WORK_RECORDS, JIRA_ACTIVITY)
 
 
 class ConfigError(ValueError):
@@ -62,6 +64,7 @@ class ProjectConfig:
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
     require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
+    report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity: what happened in Jira (who changed what, progress, time logged)
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
     alert_after_minutes: int = 120  # a run that has not happened this long after its time is reported as missed
@@ -236,13 +239,15 @@ def _parse_alerts(raw, where: str) -> tuple[str | None, int, int]:
     return channel, minutes if minutes is not None else 120, hours if hours is not None else 24
 
 
-def _parse_jira(raw, where: str, timezone: str) -> JiraSettings | None:
+def _parse_jira(raw, where: str, timezone: str, *, keys_optional: bool = False) -> JiraSettings | None:
     if raw is None:
         return None
     where = f"{where} jira"
     raw = _mapping(raw, where)
     keys = raw.get("project_keys")
-    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
+    if keys_optional and keys is None:
+        keys = []  # a Jira activity report with no keys covers every project the account can see
+    elif not isinstance(keys, list) or (not keys and not keys_optional) or not all(isinstance(k, str) and k.strip() for k in keys):
         raise ConfigError(f"{where}: 'project_keys' must list at least one project key, like [PROJ]")
     options: dict = {}
     for key in ("email_secret", "token_secret", "api_version"):
@@ -326,9 +331,14 @@ def parse_project_config(data: dict) -> ProjectConfig:
     if unknown_days:
         raise ConfigError(f"{where}: working_days has {unknown_days}, expected names like Mon, Tue")
 
-    sources = tuple(data.get("sources") or ())
+    report = str(data.get("report", WORK_RECORDS))
+    if report not in REPORTS:
+        raise ConfigError(f"{where}: 'report' must be one of {', '.join(REPORTS)}, got {report!r}")
+    sources = tuple(data.get("sources") or ((("jira",)) if report == JIRA_ACTIVITY else ()))
     if not sources:
         raise ConfigError(f"{where}: 'sources' must list at least one of {', '.join(KNOWN_SOURCES)}")
+    if report == JIRA_ACTIVITY and sources != ("jira",):
+        raise ConfigError(f"{where}: a jira_activity report reads Jira only, so 'sources' must be [jira] (or left out)")
     bad_sources = [s for s in sources if s not in KNOWN_SOURCES]
     if bad_sources:
         raise ConfigError(f"{where}: unknown source {bad_sources}; known sources are {', '.join(KNOWN_SOURCES)}")
@@ -342,7 +352,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
     owners: dict[tuple[str, str], str] = {}
     seen_ids: set[str] = set()
     raw_people = data.get("people") or []
-    if not raw_people:
+    if not raw_people and report == WORK_RECORDS:
         raise ConfigError(f"{where}: 'people' must list everyone the report is about")
     for raw in raw_people:
         person_id = str(_require(raw, "person_id", f"{where} person"))
@@ -409,11 +419,12 @@ def parse_project_config(data: dict) -> ProjectConfig:
         weekly_report_time=_hhmm(schedule.get("weekly_report_time", "17:45"), f"{where} weekly_report_time"),
         auto_approve_after_first=bool(publish.get("auto_approve_after_first", False)),
         approvers=_parse_approvers(publish.get("approvers"), where),
-        jira=_parse_jira(data.get("jira"), where, timezone),
+        jira=_parse_jira(data.get("jira"), where, timezone, keys_optional=report == JIRA_ACTIVITY),
         azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),
         require_task=_parse_require_task(data.get("excel"), where),
+        report=report,
         report_for=report_for,
         alert_channel_id=alert_channel,
         alert_after_minutes=alert_minutes,

@@ -31,10 +31,15 @@ from spine.approval.write_guard import WriteRefusedError, guarded_send
 
 from worklog.audit import scrub, write_audit
 from worklog.config import normalise_identity
-from worklog.job import DAILY_TYPE, WEEKLY_TYPE
+from worklog.job import (
+    ACTIVITY_DAILY_TYPE,
+    ACTIVITY_WEEKLY_TYPE,
+    DAILY_TYPE,
+    WEEKLY_TYPE,
+)
 from worklog.wiring import load_projects
 
-REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE)
+REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE, ACTIVITY_DAILY_TYPE, ACTIVITY_WEEKLY_TYPE)
 SENT = "sent"
 REJECTED_OUTCOME = "rejected"
 REFUSED = "refused"
@@ -71,7 +76,7 @@ def _summary(p: Proposal) -> ReportSummary:
     return ReportSummary(
         p.id,
         str(p.payload.get("project_id", "")),
-        "daily" if p.type == DAILY_TYPE else "weekly",
+        "daily" if p.type in (DAILY_TYPE, ACTIVITY_DAILY_TYPE) else "weekly",
         str(p.payload.get("date", "")),
         p.status,
         bool(p.payload.get("incomplete", False)),

@@ -156,6 +156,21 @@ Settings are optional, in the project file:
 It prints each open problem, announces the new ones, and exits 1 while any problem is open, so a scheduler (cron, or a scheduled task on another
 machine that can see the same database) can run it every 15 minutes or so and flag a failure. The running worker also checks every 10 minutes by itself.
 
+## The Jira activity report (daily and weekly)
+
+The work-record reports answer "who recorded time". At DT3 very little time is logged in Jira, so a second report answers the wider question: **what is going on in Jira**.
+It is a project file with `report: jira_activity` (see `config/projects/jira-activity.yaml.example`), so it uses everything else unchanged: the schedule and timezone, the approvers,
+the Teams channel, the alerts, and the approvals dashboard. It needs no people list and reads every project the Jira account can see (or only the `project_keys` you list).
+
+* **Daily (17:30):** what happened in Jira that day, today included. **Weekly (Friday 17:45):** Monday through that day.
+* **What it says:** today's changes by person; per project the issues by status (to do, in progress, done), who changed what (with the fields), status changes with who and when, what was
+  created and resolved, comments, who has what assigned, and the time logged. Apps and automations are shown as "(app)".
+* **Approval and posting are as for any report:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
+* **Try it without the schedule:** `uv run python scripts/jira_activity_report.py` prints and saves it (read-only). `run_worklog_worker.py --once --project jira-activity --kind daily --date <day>`
+  makes the proposal exactly as the schedule would.
+* **Limits:** "progress" is the status each issue is in and what moved, not how finished anything is. It sees only what the account can see. A large count (for example hundreds of changes) can be
+  bulk edits, since it counts changes, not effort.
+
 ## Excel timesheets (tried on a real one)
 
 The Excel reader has been run on one real DT3 employee timesheet: the monthly timesheet, one sheet per month, with the employee's name in cell D2, a header block

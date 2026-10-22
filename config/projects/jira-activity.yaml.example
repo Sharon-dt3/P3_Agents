@@ -1,0 +1,22 @@
+# A Jira activity report: what happened in Jira each day and each week (who changed what, how issues progressed, who has what assigned, time logged).
+# Copy it to a file ending in .yaml in your projects folder (this name ends in .example so the worker does not load it by accident).
+# It is read-only, needs no people list, and is approved by a person before anything is posted, like the work-record reports.
+project_id: jira-activity          # the name of this report; it must be unique among your project files
+display_name: Jira activity
+report: jira_activity
+timezone: Asia/Colombo             # a day is this timezone's calendar day
+working_days: [Mon, Tue, Wed, Thu, Fri]
+
+jira:
+  base_url: https://yourcompany.atlassian.net   # the sign-in is JIRA_EMAIL and JIRA_API_TOKEN from .env, as for the worklog source
+  # project_keys: [RSA, BA]                     # leave this out to cover every project the account can see
+
+schedule:
+  daily_report_time: "17:30"       # about that day, so today is included
+  weekly_report_day: Fri           # covers Monday through that day
+  weekly_report_time: "17:45"
+
+publish:
+  target_channel_id: "19:...@thread.tacv2"      # the Teams channel (only used when started with --publisher teams)
+  approvers: [you@yourcompany.com]              # only these may approve or reject it
+  auto_approve_after_first: false

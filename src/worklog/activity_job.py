@@ -1,0 +1,89 @@
+"""The scheduled Jira activity reports: read Jira, write the summary, propose it, and send it only once a person has approved.
+
+Same gate as the work-record reports (job._propose_and_send): one proposal per report per day or week, refreshed while it is still waiting, sent only
+through guarded_send. A Jira that cannot be read stops the job and posts nothing; it is never turned into "nothing happened".
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from spine.approval.proposals import ProposalStore
+from spine.config.calendar import is_working_day
+
+from p1.storage.db import DEFAULT_DB_PATH
+from worklog import job
+from worklog.config import ProjectConfig
+from worklog.hours import week_start_for
+from worklog.jira_activity import JiraActivityReader, render_activity
+from worklog.sources.base import SourceError
+
+
+def _run(
+    config: ProjectConfig,
+    reader: JiraActivityReader,
+    first_day: date,
+    last_day: date,
+    *,
+    proposal_type: str,
+    key_day: date,
+    publisher: job.Publisher,
+    db_path: str | Path,
+    store: ProposalStore | None,
+    allow_auto_approve: bool,
+    now: datetime | None,
+) -> job.JobResult:
+    store = store or ProposalStore(db_path)
+    only = tuple(config.jira.project_keys) if config.jira else ()
+    try:
+        summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc), only=only)
+    except SourceError as exc:
+        return job.JobResult(config.project_id, key_day.isoformat(), job.FAILED, f"could not read Jira, nothing was posted: {exc}")
+    refs = sorted({f"jira:{issue}" for project in summary.projects for issue in project.touched})
+    return job._propose_and_send(
+        config,
+        proposal_type=proposal_type,
+        key=f"{config.project_id}:{key_day.isoformat()}:{proposal_type}",
+        day_text=key_day.isoformat(),
+        content=render_activity(summary),
+        refs=refs,
+        incomplete=False,
+        allow_auto_approve=allow_auto_approve,
+        publisher=publisher,
+        store=store,
+        db_path=db_path,
+    )
+
+
+def run_activity_daily(
+    config: ProjectConfig,
+    reader: JiraActivityReader,
+    day: date,
+    *,
+    publisher: job.Publisher,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    store: ProposalStore | None = None,
+    allow_auto_approve: bool = True,
+    now: datetime | None = None,
+) -> job.JobResult:
+    """What happened in Jira on one day."""
+    if not is_working_day(day, config):
+        return job.JobResult(config.project_id, day.isoformat(), job.SKIPPED_NON_WORKING_DAY, "not a working day for this report")
+    return _run(config, reader, day, day, proposal_type=job.ACTIVITY_DAILY_TYPE, key_day=day, publisher=publisher, db_path=db_path, store=store, allow_auto_approve=allow_auto_approve, now=now)
+
+
+def run_activity_weekly(
+    config: ProjectConfig,
+    reader: JiraActivityReader,
+    last_day: date,
+    *,
+    publisher: job.Publisher,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    store: ProposalStore | None = None,
+    allow_auto_approve: bool = True,
+    now: datetime | None = None,
+) -> job.JobResult:
+    """What happened in Jira from the week's Monday through last_day."""
+    first_day = week_start_for(last_day)
+    return _run(config, reader, first_day, last_day, proposal_type=job.ACTIVITY_WEEKLY_TYPE, key_day=first_day, publisher=publisher, db_path=db_path, store=store, allow_auto_approve=allow_auto_approve, now=now)

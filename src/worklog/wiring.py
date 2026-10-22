@@ -12,7 +12,14 @@ from typing import Any
 
 import httpx
 
-from worklog.config import ConfigError, ProjectConfig, load_project_config
+from worklog.config import (
+    JIRA_ACTIVITY,
+    ConfigError,
+    ProjectConfig,
+    load_project_config,
+)
+from worklog.http import HttpClient
+from worklog.jira_activity import JiraActivityReader
 from worklog.secrets import MissingSecretError, SecretProvider
 from worklog.sources import (
     CompositeSource,
@@ -25,6 +32,7 @@ from worklog.sources import (
     load_template,
 )
 from worklog.sources.excel import ExcelTimesheetSource
+from worklog.sources.jira import JiraSettings
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,10 @@ def build_sources(
     """The project's sources, joined so that one failing read fails the whole read.
 
     Raises ConfigError, MissingSecretError or TemplateError, each saying exactly what the project's file or environment lacks."""
+    if config.report == JIRA_ACTIVITY:
+        if config.jira is None:
+            raise ConfigError(f"project {config.project_id}: a jira_activity report needs a 'jira' section with the base_url")
+        return build_activity_reader(config.jira, secrets, transport=transport, **client_options)
     base = Path(base_dir)
     parts: list[WorkRecordSource] = []
     for name in config.sources:
@@ -96,6 +108,17 @@ def build_sources(
     if not parts:
         raise ConfigError(f"project {config.project_id}: no sources to read")
     return parts[0] if len(parts) == 1 else CompositeSource(parts)
+
+
+def build_activity_reader(settings: JiraSettings, secrets: SecretProvider, *, transport: httpx.BaseTransport | None = None, **client_options: Any) -> JiraActivityReader:
+    """The reader for a Jira activity report. The same sign-in as the Jira worklog source; it only reads."""
+    if settings.auth_mode == "basic":
+        client = HttpClient(settings.base_url, auth=(secrets.get(settings.email_secret), secrets.get(settings.token_secret)), transport=transport, **client_options)
+    elif settings.auth_mode == "bearer":
+        client = HttpClient(settings.base_url, headers={"Authorization": f"Bearer {secrets.get(settings.token_secret)}"}, transport=transport, **client_options)
+    else:
+        raise ValueError(f"auth_mode must be basic or bearer, got {settings.auth_mode!r}")
+    return JiraActivityReader(client, settings)
 
 
 def try_build_sources(config: ProjectConfig, secrets: SecretProvider, *, base_dir: str | Path, **kwargs: Any) -> tuple[WorkRecordSource | None, str | None]:
