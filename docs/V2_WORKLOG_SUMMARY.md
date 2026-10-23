@@ -1,11 +1,13 @@
 # V2: report what each person recorded, from work records
 
-V1 of P1 reads a Teams channel. V2 does the same job (say what people did) from **work records**: Jira worklogs, Azure DevOps
-time, and the Excel timesheets DT3 people fill in. Once attached to a project it runs a scan **every day and at the end of the
+V1 of P1 reads a Teams channel. V2 does the same job (say what people did) from **work records**. It was designed for Jira worklogs, Azure DevOps
+time and Excel timesheets; it now covers Jira only (see the scope note below). Once attached to a project it runs a scan **every day and at the end of the
 week** and says who recorded time, who did not, what the recorded time was spent on, and how each person's recorded hours
 compare with a full day (8 hours by default).
 
 Code is in `src/worklog/`, tests in `tests/worklog/`, project settings in `config/projects/`.
+
+> **Scope (decided with the CEO on 2026-10-22): V2 is Jira only.** Excel timesheets are not needed and DT3 does not appear to use Azure DevOps. The code for both is built and tested against simulated systems, but it was never run on DT3 data and nothing loads it unless a project file asks for it. It is kept, not deleted, in case the decision changes. The sections on Azure DevOps and Excel timesheets below describe that dormant code.
 
 ## What exists (milestone 1)
 
@@ -167,7 +169,7 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
   created and resolved, comments, who has what assigned, and the time logged. Apps and automations are shown as "(app)".
 * **Effort is shown for each person and each project.** Each active project has a line "Effort logged here": who logged hours in it, and who was active there (changing or commenting) **without logging any**.
   A section "Effort logged in Jira, against the day" lists every person who was active or logged time, with the hours logged against the project's expected day (8h by default, counting the working days
-  that have started), the shortfall or excess, the hours per project, and, when they logged nothing, which projects they were active in. Only time logged in Jira is counted; hours kept in timesheets are not
+  that have started), the shortfall or excess, the hours per project, and, when they logged nothing, which projects they were active in. Only time logged in Jira is counted
   (and at DT3 almost nobody logs time in Jira, so today most people show 0 logged). Apps are not counted as people.
 * **Approval and posting are as for any report by default:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
 * **To publish with no approval at all,** put `require_approval: false` under `publish:`. Every report is then approved automatically (the audit trail says `system:auto-approve`) and posted as soon as it is made,
@@ -188,6 +190,8 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
   bulk edits, since it counts changes, not effort.
 
 ## The Azure DevOps activity report (daily and weekly)
+
+> Out of scope since 2026-10-22: DT3 does not appear to use Azure DevOps. Dormant code, never run on DT3 data.
 
 The Jira activity report's twin, for work tracked in Azure DevOps. It is the same report (`jira_activity.render_activity`), so the two read alike: today, projects with activity, effort logged
 against the day, time logged, and what could not be counted. It says "work item" and "Azure DevOps" and has its own links.
@@ -211,6 +215,8 @@ first, read what it prints, and compare it with the Azure DevOps boards before p
 * **Approval** works exactly as for the Jira report, including re-reading Azure DevOps when you approve.
 
 ## The timesheet activity report (everyone's Excel timesheets, daily and weekly)
+
+> Out of scope since 2026-10-22: the CEO said Excel timesheets are not needed. Dormant code, never run on DT3's OneDrive.
 
 The Jira activity report shows what happened in Jira. This one shows what people **recorded in their Excel timesheets**, which is where DT3's hours are. It is a project file with
 `report: timesheet_activity` (see `config/projects/timesheet-activity.yaml.example`), so it has the same schedule, approvers, channel, alerts, approval dashboard and refresh at
@@ -245,6 +251,8 @@ permission has not been granted. The assumptions that could be wrong are listed 
 reading of a real timesheet, and the Jira lookup of real tickets have all been run for real.
 
 ## Excel timesheets (tried on a real one)
+
+> Out of scope since 2026-10-22 (see the scope note at the top).
 
 The Excel reader has been run on one real DT3 employee timesheet: the monthly timesheet, one sheet per month, with the employee's name in cell D2, a header block
 above the table, and one row per working day. Its layout is in `config/timesheets/monthly-employee-timesheet.yaml`. The file itself is not in the repository.

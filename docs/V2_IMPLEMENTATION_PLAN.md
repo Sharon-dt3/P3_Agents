@@ -1,4 +1,6 @@
-# V2 implementation plan: report what each person recorded, from Jira, Azure DevOps and Excel timesheets
+# V2 implementation plan: report what each person recorded, from Jira (Azure DevOps and Excel timesheets are out of scope)
+
+> **Scope (decided with the CEO on 2026-10-22): V2 is Jira only.** Excel timesheets are not needed and DT3 does not appear to use Azure DevOps. The code for both is built and tested against simulated systems, but it was never run on DT3 data and nothing loads it unless a project file asks for it. It is kept, not deleted, in case the decision changes. Everything below that mentions them is the original plan, kept for the record.
 
 Status date: 2026-10-21. Branch: `v2-worklog-summary`. Code: `src/worklog/`. Short overview: `docs/V2_WORKLOG_SUMMARY.md`.
 

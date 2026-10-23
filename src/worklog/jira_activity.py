@@ -487,7 +487,7 @@ def render_activity(
     people = sorted({n for (n, _) in activity} | {n for (n, _), m in logged.items() if m})
     lines += ["", f"## Effort logged in {fl.system}, against the day"]
     lines.append(
-        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in {fl.system} is counted here; hours kept in timesheets are not."
+        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in {fl.system} is counted here."
         + (f" {fl.effort_note}" if fl.effort_note else "")
     )
     if not people:

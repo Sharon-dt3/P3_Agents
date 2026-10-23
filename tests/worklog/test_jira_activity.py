@@ -431,7 +431,7 @@ def test_someone_active_in_a_project_who_logged_nothing_is_named_with_the_hours_
     issues = [issue("RSA-1", histories=[change(stamp(22, "09:00"), "Vijai", ("description", "a", "b"), ("Link", "", "x"))], comments=[remark(stamp(22, "10:00"), "Vijai")])]
     text = _day(FakeJira(issues))
     assert "## Effort logged in Jira, against the day" in text
-    assert "Expected: 8h a day for 1 working day (8h). Only time logged in Jira is counted here; hours kept in timesheets are not." in text
+    assert "Expected: 8h a day for 1 working day (8h). Only time logged in Jira is counted here." in text
     assert "- **Vijai**: 0m logged of 8h expected (8h short). Active in RSA (3 changes and comments) but no effort logged" in text
 
 
