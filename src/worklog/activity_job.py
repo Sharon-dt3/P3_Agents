@@ -14,29 +14,23 @@ from spine.config.calendar import is_working_day
 
 from p1.storage.db import DEFAULT_DB_PATH
 from worklog import job
-from worklog.azure_devops_activity import AzureDevOpsActivityReader
-from worklog.config import JIRA_ACTIVITY, ProjectConfig
+from worklog.config import ProjectConfig
 from worklog.hours import week_start_for
 from worklog.jira_activity import JiraActivityReader, render_activity
 from worklog.sources.base import SourceError
 
-ActivityReader = JiraActivityReader | AzureDevOpsActivityReader
 
-
-def build_activity_content(config: ProjectConfig, reader: ActivityReader, first_day: date, last_day: date, now: datetime | None = None) -> tuple[str, list[str], bool]:
-    """The report text for a period, the Jira issues or Azure DevOps work items it cites, and whether it is incomplete (something could not be read or counted).
-    Raises SourceError when the system cannot be read. Used by the schedule and by the refresh at approval."""
-    only = tuple(config.jira.project_keys) if config.jira and config.report == JIRA_ACTIVITY else ()
+def build_activity_content(config: ProjectConfig, reader: JiraActivityReader, first_day: date, last_day: date, now: datetime | None = None) -> tuple[str, list[str]]:
+    """The report text for a period and the Jira issues it cites. Raises SourceError when Jira cannot be read. Used by the schedule and by the refresh at approval."""
+    only = tuple(config.jira.project_keys) if config.jira else ()
     summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc), only=only)
-    prefix = "jira" if config.report == JIRA_ACTIVITY else "azure_devops"
-    refs = sorted({f"{prefix}:{issue}" for project in summary.projects for issue in project.touched})
-    text = render_activity(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day)
-    return text, refs, bool(summary.problems)
+    refs = sorted({f"jira:{issue}" for project in summary.projects for issue in project.touched})
+    return render_activity(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day), refs
 
 
 def _run(
     config: ProjectConfig,
-    reader: ActivityReader,
+    reader: JiraActivityReader,
     first_day: date,
     last_day: date,
     *,
@@ -50,7 +44,7 @@ def _run(
 ) -> job.JobResult:
     store = store or ProposalStore(db_path)
     try:
-        content, refs, incomplete = build_activity_content(config, reader, first_day, last_day, now)
+        content, refs = build_activity_content(config, reader, first_day, last_day, now)
     except SourceError as exc:
         return job.JobResult(config.project_id, key_day.isoformat(), job.FAILED, f"could not read Jira, nothing was posted: {exc}")
     return job._propose_and_send(
@@ -60,7 +54,7 @@ def _run(
         day_text=key_day.isoformat(),
         content=content,
         refs=refs,
-        incomplete=incomplete,
+        incomplete=False,
         allow_auto_approve=allow_auto_approve,
         publisher=publisher,
         store=store,
@@ -71,7 +65,7 @@ def _run(
 
 def run_activity_daily(
     config: ProjectConfig,
-    reader: ActivityReader,
+    reader: JiraActivityReader,
     day: date,
     *,
     publisher: job.Publisher,
@@ -88,7 +82,7 @@ def run_activity_daily(
 
 def run_activity_weekly(
     config: ProjectConfig,
-    reader: ActivityReader,
+    reader: JiraActivityReader,
     last_day: date,
     *,
     publisher: job.Publisher,

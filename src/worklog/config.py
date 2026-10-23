@@ -27,9 +27,8 @@ from worklog.timesheet_settings import (
 DEFAULT_EXPECTED_MINUTES = 480
 KNOWN_SOURCES = ("jira", "azure_devops", "excel", "mock")
 WORK_RECORDS, JIRA_ACTIVITY, TIMESHEET_ACTIVITY = "work_records", "jira_activity", "timesheet_activity"
-AZURE_DEVOPS_ACTIVITY = "azure_devops_activity"
-REPORTS = (WORK_RECORDS, JIRA_ACTIVITY, TIMESHEET_ACTIVITY, AZURE_DEVOPS_ACTIVITY)
-WHOLE_ORGANISATION_REPORTS = (JIRA_ACTIVITY, TIMESHEET_ACTIVITY, AZURE_DEVOPS_ACTIVITY)  # reports that read many people at once, so the file needs no people list
+REPORTS = (WORK_RECORDS, JIRA_ACTIVITY, TIMESHEET_ACTIVITY)
+WHOLE_ORGANISATION_REPORTS = (JIRA_ACTIVITY, TIMESHEET_ACTIVITY)  # reports that read many people at once, so the file needs no people list
 
 
 class ConfigError(ValueError):
@@ -74,7 +73,7 @@ class ProjectConfig:
     require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
     require_approval: bool = True  # false: every report is approved automatically and posted as soon as it is made (never for a report that is incomplete or more than 6 hours late)
     timesheets: TimesheetSettings | None = None  # where a timesheet activity report finds the timesheets
-    report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity / azure_devops_activity: what happened in Jira / Azure DevOps (who changed what, progress, time logged)
+    report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity: what happened in Jira (who changed what, progress, time logged)
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
     alert_after_minutes: int = 120  # a run that has not happened this long after its time is reported as missed
@@ -337,7 +336,7 @@ def _parse_jira(raw, where: str, timezone: str, *, keys_optional: bool = False) 
     return JiraSettings(base_url=_web_address(raw, "base_url", where), project_keys=tuple(k.strip() for k in keys), timezone=timezone, **options)
 
 
-def _parse_azure_devops(raw, where: str, timezone: str, *, project_optional: bool = False) -> AzureDevOpsSettings | None:
+def _parse_azure_devops(raw, where: str, timezone: str) -> AzureDevOpsSettings | None:
     if raw is None:
         return None
     where = f"{where} azure_devops"
@@ -358,15 +357,7 @@ def _parse_azure_devops(raw, where: str, timezone: str, *, project_optional: boo
         if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours <= 0:
             raise ConfigError(f"{where}: 'max_hours_per_edit' must be a number of hours above 0")
         options["max_hours_per_edit"] = float(hours)
-    projects = raw.get("projects")
-    if projects is not None:
-        if not project_optional or not isinstance(projects, list) or not projects or not all(isinstance(p, str) and p.strip() for p in projects):
-            raise ConfigError(f"{where}: 'projects' (an Azure DevOps activity report only) must list at least one project name, like [Proj A, Proj B]")
-        options["projects"] = tuple(p.strip() for p in projects)
-    if project_optional and "project" not in raw:
-        project = ""  # an activity report with neither project nor projects covers every project the token can see
-    else:
-        project = str(_require(raw, "project", where)).strip()
+    project = str(_require(raw, "project", where)).strip()
     return AzureDevOpsSettings(organization_url=_web_address(raw, "organization_url", where), project=project, timezone=timezone, **options)
 
 
@@ -414,12 +405,12 @@ def parse_project_config(data: dict) -> ProjectConfig:
     report = str(data.get("report", WORK_RECORDS))
     if report not in REPORTS:
         raise ConfigError(f"{where}: 'report' must be one of {', '.join(REPORTS)}, got {report!r}")
-    implied = {JIRA_ACTIVITY: ("jira",), TIMESHEET_ACTIVITY: ("excel",), AZURE_DEVOPS_ACTIVITY: ("azure_devops",)}.get(report, ())
+    implied = {JIRA_ACTIVITY: ("jira",), TIMESHEET_ACTIVITY: ("excel",)}.get(report, ())
     sources = tuple(data.get("sources") or implied)
     if not sources:
         raise ConfigError(f"{where}: 'sources' must list at least one of {', '.join(KNOWN_SOURCES)}")
-    if report in (JIRA_ACTIVITY, TIMESHEET_ACTIVITY, AZURE_DEVOPS_ACTIVITY) and sources != implied:
-        only = {JIRA_ACTIVITY: "Jira", TIMESHEET_ACTIVITY: "Excel timesheets", AZURE_DEVOPS_ACTIVITY: "Azure DevOps"}[report]
+    if report in (JIRA_ACTIVITY, TIMESHEET_ACTIVITY) and sources != implied:
+        only = "Jira" if report == JIRA_ACTIVITY else "Excel timesheets"
         raise ConfigError(f"{where}: a {report} report reads {only} only, so 'sources' must be {list(implied)} (or left out)")
     bad_sources = [s for s in sources if s not in KNOWN_SOURCES]
     if bad_sources:
@@ -504,7 +495,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         require_approval=_parse_require_approval(publish, where),
         jira=_parse_jira(data.get("jira"), where, timezone, keys_optional=report in WHOLE_ORGANISATION_REPORTS),
         timesheets=_parse_timesheets(data.get("timesheets"), where, data.get("jira") is not None) if report == TIMESHEET_ACTIVITY else None,
-        azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone, project_optional=report == AZURE_DEVOPS_ACTIVITY),
+        azure_devops=_parse_azure_devops(data.get("azure_devops"), where, timezone),
         excel_files=_parse_excel(data.get("excel"), where),
         mock_entries=_parse_mock(data.get("mock"), where),
         require_task=_parse_require_task(data.get("excel"), where),

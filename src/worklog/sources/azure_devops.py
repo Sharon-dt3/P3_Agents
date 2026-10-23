@@ -60,7 +60,6 @@ class AzureDevOpsSettings:
     api_version: str = "7.1"
     max_hours_per_edit: float = 16.0
     max_work_items: int = 5000
-    projects: tuple[str, ...] = ()  # for an activity report: these projects only (empty with no project: every project the token can see)
 
 
 def parse_ado_time(text: str) -> datetime:
@@ -146,7 +145,7 @@ class AzureDevOpsSource:
                 out[int(item["id"])] = (str(fields.get("System.WorkItemType", "Work item")), str(fields.get("System.Title", "")).strip())
         return out
 
-    def updates_of(self, item_id: int) -> list[dict[str, Any]] | None:
+    def _updates(self, item_id: int) -> list[dict[str, Any]] | None:
         """Every update of one work item, or None when the item cannot be read (deleted, or no access)."""
         updates: list[dict[str, Any]] = []
         skip = 0
@@ -163,7 +162,7 @@ class AzureDevOpsSource:
                 return updates
             skip += UPDATES_PAGE
 
-    def moment_of(self, update: dict[str, Any]) -> datetime | None:
+    def _when(self, update: dict[str, Any]) -> datetime | None:
         changed = (update.get("fields") or {}).get(CHANGED_DATE) or {}
         for candidate in (changed.get("newValue"), update.get("revisedDate")):
             if not candidate:
@@ -173,87 +172,75 @@ class AzureDevOpsSource:
                 return moment
         return None
 
-    def entries_from_updates(
-        self, item_id: int, item_type: str, title: str, updates: list[dict[str, Any]], first_day: date, last_day: date
-    ) -> tuple[list[WorkEntry], list[SourceProblem]]:
-        """The derived time in one work item's edit history that falls in the period, and what could not be turned into time. Used by the time source and by
-        the Azure DevOps activity report, which reads each item's history once and takes both its changes and its time from it."""
-        entries: list[WorkEntry] = []
-        problems: list[SourceProblem] = []
-        org = self._s.organization_url.rstrip("/")
-        for update in updates:
-            change = (update.get("fields") or {}).get(COMPLETED_WORK)
-            if not change:
-                continue
-            moment = self.moment_of(update)
-            rev = update.get("rev", update.get("id"))
-            where = f"work item {item_id}, edit {rev}"
-            if moment is None:
-                problems.append(SourceProblem("azure_devops", where, "the time of this edit to Completed Work cannot be told"))
-                continue
-            work_date = moment.astimezone(self._zone).date()
-            if not (first_day <= work_date <= last_day):
-                continue
-            old = float(change.get("oldValue") or 0)
-            new = float(change.get("newValue") or 0)
-            delta = new - old
-            if delta == 0:
-                continue
-            if delta < 0:
-                problems.append(
-                    SourceProblem(
-                        "azure_devops",
-                        where,
-                        f"Completed Work was reduced by {abs(delta):g}h on {work_date.isoformat()}: a correction cannot be turned into time, "
-                        "so it is not counted and earlier hours on this item may be overstated",
-                    )
-                )
-                continue
-            if delta > self._s.max_hours_per_edit:
-                problems.append(
-                    SourceProblem(
-                        "azure_devops",
-                        where,
-                        f"one edit added {delta:g}h to Completed Work on {work_date.isoformat()}: it cannot say which days that covers, so it is not counted",
-                    )
-                )
-                continue
-            editor = update.get("revisedBy") or {}
-            identity = editor.get("uniqueName") or editor.get("displayName")
-            if not identity:
-                problems.append(SourceProblem("azure_devops", where, "the edit has no editor"))
-                continue
-            entries.append(
-                WorkEntry(
-                    entry_id=f"{item_id}:{rev}",
-                    source="azure_devops",
-                    identity=str(identity),
-                    work_date=work_date,
-                    minutes=round(delta * 60),
-                    description=f"{item_type} {item_id} {title}".strip(),
-                    ref=f"{org}/{quote(self._s.project, safe='')}/_workitems/edit/{item_id}",
-                    kind=DERIVED,
-                    task_key=str(item_id),
-                    project_key=self._s.project,
-                    identity_display=editor.get("displayName"),
-                    recorded_at=moment,
-                    started_at=moment,
-                )
-            )
-        return entries, problems
-
     def _build(self, ids: list[int], titles: dict[int, tuple[str, str]], first_day: date, last_day: date) -> SourceResult:
         entries: list[WorkEntry] = []
         problems: list[SourceProblem] = []
+        org = self._s.organization_url.rstrip("/")
         for item_id in ids:
-            updates = self.updates_of(item_id)
+            updates = self._updates(item_id)
             if updates is None:
                 problems.append(SourceProblem("azure_devops", f"work item {item_id}", "its history cannot be read (deleted, or the token cannot see it)"))
                 continue
             item_type, title = titles.get(item_id, ("Work item", ""))
-            found, trouble = self.entries_from_updates(item_id, item_type, title, updates, first_day, last_day)
-            entries += found
-            problems += trouble
+            for update in updates:
+                change = (update.get("fields") or {}).get(COMPLETED_WORK)
+                if not change:
+                    continue
+                moment = self._when(update)
+                rev = update.get("rev", update.get("id"))
+                where = f"work item {item_id}, edit {rev}"
+                if moment is None:
+                    problems.append(SourceProblem("azure_devops", where, "the time of this edit to Completed Work cannot be told"))
+                    continue
+                work_date = moment.astimezone(self._zone).date()
+                if not (first_day <= work_date <= last_day):
+                    continue
+                old = float(change.get("oldValue") or 0)
+                new = float(change.get("newValue") or 0)
+                delta = new - old
+                if delta == 0:
+                    continue
+                if delta < 0:
+                    problems.append(
+                        SourceProblem(
+                            "azure_devops",
+                            where,
+                            f"Completed Work was reduced by {abs(delta):g}h on {work_date.isoformat()}: a correction cannot be turned into time, "
+                            "so it is not counted and earlier hours on this item may be overstated",
+                        )
+                    )
+                    continue
+                if delta > self._s.max_hours_per_edit:
+                    problems.append(
+                        SourceProblem(
+                            "azure_devops",
+                            where,
+                            f"one edit added {delta:g}h to Completed Work on {work_date.isoformat()}: it cannot say which days that covers, so it is not counted",
+                        )
+                    )
+                    continue
+                editor = update.get("revisedBy") or {}
+                identity = editor.get("uniqueName") or editor.get("displayName")
+                if not identity:
+                    problems.append(SourceProblem("azure_devops", where, "the edit has no editor"))
+                    continue
+                entries.append(
+                    WorkEntry(
+                        entry_id=f"{item_id}:{rev}",
+                        source="azure_devops",
+                        identity=str(identity),
+                        work_date=work_date,
+                        minutes=round(delta * 60),
+                        description=f"{item_type} {item_id} {title}".strip(),
+                        ref=f"{org}/{quote(self._s.project, safe='')}/_workitems/edit/{item_id}",
+                        kind=DERIVED,
+                        task_key=str(item_id),
+                        project_key=self._s.project,
+                        identity_display=editor.get("displayName"),
+                        recorded_at=moment,
+                        started_at=moment,
+                    )
+                )
         entries.sort(key=lambda e: (e.work_date, e.entry_id))
         return SourceResult(entries, problems)
 
