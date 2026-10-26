@@ -144,13 +144,17 @@ def _render_recurring_blockers(
     return lines
 
 
-def _render_fact_list(title: str, facts: list[WeeklyFact], empty_text: str) -> list[str]:
+def _render_fact_list(
+    title: str, facts: list[WeeklyFact], empty_text: str, name_of: NameOf = _raw_id,
+) -> list[str]:
     lines = [f"## {title}", ""]
     if not facts:
         lines.append(empty_text)
     else:
         for fact in facts:
-            lines.append(f'- {fact.date}: "{_plain(fact.body_raw)}" ([source]({fact.permalink}))')
+            lines.append(
+                f'- {fact.date}, **{name_of(fact.author_id)}**: "{_plain(fact.body_raw)}" ([source]({fact.permalink}))'
+            )
     lines.append("")
     return lines
 
@@ -205,11 +209,13 @@ def generate_weekly_rollup(
     parts = [f"# {config.display_name} — Weekly Roll-up ({facts.week_start} to {facts.week_end})", ""]
     parts.extend(_render_participation(facts, name_of))
     parts.extend(_render_recurring_blockers(facts.recurring_blockers, body_by_id, name_of))
-    parts.extend(_render_fact_list("Decisions this week", facts.decisions, "No decisions were taken this week."))
+    parts.extend(
+        _render_fact_list("Decisions this week", facts.decisions, "No decisions were taken this week.", name_of)
+    )
     parts.extend(
         _render_fact_list(
             "Questions that went unanswered all week", facts.unanswered_questions,
-            "No questions went unanswered all week.",
+            "No questions went unanswered all week.", name_of,
         )
     )
     parts.append("## This week in brief")

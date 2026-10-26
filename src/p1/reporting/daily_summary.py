@@ -77,6 +77,7 @@ from p1.reporting.facts import (
 from p1.reporting.participation_rendering import render_participation_section
 from p1.storage.db import DEFAULT_DB_PATH
 from p1.storage.digests_repo import DigestStore
+from p1.storage.members_repo import resolve_display_name
 
 DAILY_SUMMARY_CAPABILITY = "chn13_daily_summary"
 
@@ -200,8 +201,18 @@ def _render_digest_markdown(
     db_path: str | Path = DEFAULT_DB_PATH,
     roster_size: int | None = None,
     blocker_follow_ups: dict[int, FollowUp] | None = None,
+    author_by_id: dict[str, str] | None = None,
 ) -> str:
     parts = [f"# {display_name} — Daily Summary ({day.isoformat()})", ""]
+
+    def who(message_id: str, author_id: str | None = None) -> str:
+        # "Who did what": the author is looked up in code from the line's own
+        # message_id, never written by the model, so a line can't carry the
+        # wrong name.
+        author_id = author_id or (author_by_id or {}).get(message_id)
+        if not author_id:
+            return ""
+        return f"**{resolve_display_name(author_id, db_path=db_path)}:** "
 
     for section in SECTION_ORDER:
         parts.append(f"## {_SECTION_TITLES[section]}")
@@ -216,7 +227,7 @@ def _render_digest_markdown(
                 if follow_up is not None:
                     # Checked in code (see blocker_followup): the words and a link, not a claim that it is resolved.
                     note = f" — later today: “{follow_up.quote}” ([source]({follow_up.permalink}))"
-                parts.append(f"- {line.text} ([source]({permalink})){note}")
+                parts.append(f"- {who(line.message_id)}{line.text} ([source]({permalink})){note}")
         parts.append("")
 
         # Rendered directly from code, right after "questions still
@@ -235,7 +246,7 @@ def _render_digest_markdown(
                 parts.append("- No questions were answered today.")
             else:
                 for fact in answered_questions:
-                    parts.append(f"- {fact.body_raw} ([source]({fact.permalink})) — answered.")
+                    parts.append(f"- {who(fact.message_id, fact.author_id)}{fact.body_raw} ([source]({fact.permalink})) — answered.")
             parts.append("")
 
     parts.extend(render_participation_section(participation, db_path=db_path, roster_size=roster_size))
@@ -277,9 +288,11 @@ def generate_daily_summary(
 
     participation = build_ledger(channel_id, day, config, db_path=db_path)
 
+    author_by_id = {fact.message_id: fact.author_id for facts in facts_by_section.values() for fact in facts}
     content = _render_digest_markdown(
         config.display_name, day, section_lines, permalink_by_id, participation, answered_questions,
         db_path=db_path, roster_size=len(config.roster), blocker_follow_ups=blocker_follow_ups,
+        author_by_id=author_by_id,
     )
 
     return DailySummaryResult(

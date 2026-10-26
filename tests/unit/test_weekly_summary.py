@@ -297,3 +297,19 @@ def test_generate_and_persist_upserts_by_idempotency_key(db_path):
     finally:
         conn.close()
     assert count == 1
+
+
+def test_weekly_decisions_and_unanswered_questions_name_who_posted_them(db_path):
+    _seed_full_scenario(db_path)
+    conn = get_connection(db_path)
+    conn.execute("UPDATE members SET display_name = 'Dave Fernando' WHERE id = 'dave'")
+    conn.commit()
+    conn.close()
+
+    gateway = _ScriptedGateway([_narrative("The team kept steady momentum through most of the week.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+
+    decisions = result.content.split("## Decisions this week")[1].split("## ")[0]
+    questions = result.content.split("## Questions that went unanswered all week")[1].split("## ")[0]
+    assert '**Dave Fernando**: "We decided to launch Friday."' in decisions
+    assert '**Dave Fernando**: "Are we still shipping Friday?"' in questions

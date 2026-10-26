@@ -913,3 +913,63 @@ def test_the_blocker_may_be_given_as_a_bare_number_or_a_lower_case_label(db_path
         result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
 
         assert "later today" in result.content, label
+
+
+# --- who did what: every line names its author, looked up in code -------------
+
+def _set_name(db_path, member_id, name):
+    conn = get_connection(db_path)
+    conn.execute("UPDATE members SET display_name = ? WHERE id = ?", (name, member_id))
+    conn.commit()
+    conn.close()
+
+
+def test_every_digest_line_starts_with_its_authors_real_name(db_path):
+    _set_name(db_path, "alice", "Alice Perera")
+    _set_name(db_path, "bob", "Bob Silva")
+    _seed_fact(
+        db_path, message_id="m-update", author_id="alice", label="update",
+        body="Deployed the export job to staging.", permalink="https://t/m-update",
+    )
+    _seed_fact(
+        db_path, message_id="m-blocker", author_id="bob", label="blocker",
+        body="Blocked on the staging credentials rotating.", permalink="https://t/m-blocker",
+    )
+    gateway = FakeGateway([
+        _draft(_line("m-update", "Deployed the export job to staging.")),
+        _draft(_line("m-blocker", "Blocked on the staging credentials rotating.")),
+    ])
+
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+
+    assert "- **Alice Perera:** Deployed the export job to staging. ([source](https://t/m-update))" in result.content
+    assert "- **Bob Silva:** Blocked on the staging credentials rotating. ([source](https://t/m-blocker))" in result.content
+
+
+def test_the_name_comes_from_the_lines_message_not_from_what_the_model_wrote(db_path):
+    """The model cannot attach the wrong person: the name is the cited message's author."""
+    _set_name(db_path, "bob", "Bob Silva")
+    _seed_fact(
+        db_path, message_id="m-b", author_id="bob", label="update",
+        body="Fixed the login bug.", permalink="https://t/m-b",
+    )
+    gateway = FakeGateway([_draft(_line("m-b", "Fixed the login bug."))])
+
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+
+    assert "- **Bob Silva:** Fixed the login bug." in result.content
+    assert "Alice" not in result.content.split("## Participation")[0]
+
+
+def test_an_answered_question_names_who_asked_it(db_path):
+    _set_name(db_path, "alice", "Alice Perera")
+    _seed_fact(db_path, message_id="m-qa", author_id="alice", label="question", body="Should we roll this out today?")
+    reply = _message(
+        id="m-qa-reply", author_id="bob", body="Yes, go ahead.",
+        thread_root_id="m-qa", posted_at="2025-06-02T09:45:00+05:30",
+    )
+    MessageStore(db_path).upsert_messages([reply])
+
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), FakeGateway([]), db_path=db_path)
+
+    assert "- **Alice Perera:** Should we roll this out today?" in result.content
