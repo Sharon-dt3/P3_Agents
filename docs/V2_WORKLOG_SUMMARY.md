@@ -7,7 +7,7 @@ compare with a full day (8 hours by default).
 
 Code is in `src/worklog/`, tests in `tests/worklog/`, project settings in `config/projects/`.
 
-> **Scope (decided with the CEO on 2026-10-22): V2 is Jira only.** Excel timesheets are not needed and DT3 does not appear to use Azure DevOps. The code for both is built and tested against simulated systems, but it was never run on DT3 data and nothing loads it unless a project file asks for it. It is kept, not deleted, in case the decision changes. The sections on Azure DevOps and Excel timesheets below describe that dormant code.
+> **Scope (decided with the CEO on 2026-10-22): V2 is Jira only.** Excel timesheets are not needed and DT3 does not appear to use Azure DevOps. The code for both is built and tested against simulated systems, but it was never run on DT3 data and nothing loads it unless a project file asks for it. It is kept, not deleted, in case the decision changes. The Azure DevOps activity report was removed on 2026-10-23. The sections on Azure DevOps and Excel timesheets below describe the dormant code.
 
 ## What exists (milestone 1)
 
@@ -268,7 +268,7 @@ matters more than that:
   search. Confirmed: basic sign-in with an email and API token, the `since` time in milliseconds, paging, the worklog fields, the issue and project lookup.
 * **Time tracking is on** site-wide at 8 hours a day and 5 days a week, which matches V2's 8-hour day.
 * **Almost nobody logs time in Jira.** Across the 18 projects this account can see there are 55 worklogs ever, by 3 people (216.5 hours): 54 in June 2026 and 1 in
-  August 2026, in two projects (CNP and JDP). **None in RSA, and none in the last 70 days.** For most projects the Jira source returns nothing, because there is
+  August 2026, in two projects (CNP and JDP). **None in RSA, and none in the last 70 days** (as of 22 Oct; one time entry was logged on RSA-136 on 23 Oct). For most projects the Jira source returns nothing, because there is
   nothing there to read, not because anything is broken.
 * **So the Excel timesheets are where DT3's time is recorded.** Jira is worth keeping as a source, but a project's report should not expect it.
 * **Checked end to end in shadow mode** on the one project with worklogs: for every person and every day, the connector's totals were identical to Jira's own raw data
@@ -299,8 +299,8 @@ matters more than that:
 * **Azure DevOps and Excel timesheets are out of scope** (CEO, 2026-10-22). What exists for them is dormant: the Azure DevOps time source (tested against a simulated system, never run on DT3),
   and the Excel reader, the timesheet report and the Graph reader for OneDrive (also never run on DT3 data; the Graph permission was never granted). Jira has been run on DT3's real Jira.
 * **Where leave and public holidays come from.** Today they are listed by hand in the project file. None of the three inputs holds them.
-* **Delivery to Teams for real, and approval from cards or a dashboard.** Approving works from the command line and writes to the shadow file. Posting to
-  Teams (`--publisher teams`) is wired but has not been tried against the real flow, and approval cards or a dashboard view are not built for V2.
+* **Approval cards inside Teams.** Reports are approved on the dashboard page (a page in P1's dashboard, or the standalone page) or on the command line. Posting to Teams has been done for
+  real (the first post was on 2026-10-21) and is live for the Jira activity report; approval cards in Teams are not built for V2.
 * **Filling the team list automatically** (from Jira project roles, Azure DevOps team members or a roster file, with a person confirming). Today it is typed by hand per project.
 * **A supervisor that restarts a killed worker, and log rotation.** Alerts exist (see above), but nothing restarts the worker for you.
 

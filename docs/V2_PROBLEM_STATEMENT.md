@@ -31,7 +31,7 @@ Channel summarisation only knows what people choose to write in a channel. It ca
 
 ## What it cannot do
 
-- **It cannot measure effort that was never logged.** DT3 logs almost no time in Jira: the last work log on a visible project was on 2026-08-11. Until people log time in Jira ("Log work" on an issue), the effort lines read "0m logged". That is how DT3 uses Jira today, not a defect; if hours are wanted, someone has to ask people to log them.
+- **It cannot measure effort that was never logged.** DT3 logs almost no time in Jira: the most recent work log on a visible project was on 2026-10-23 (RSA-136), and before that on 2026-08-11. Until people log time in Jira ("Log work" on an issue), the effort lines read "0m logged". That is how DT3 uses Jira today, not a defect; if hours are wanted, someone has to ask people to log them.
 - **It sees only what the Jira account can see.** A project the account cannot browse does not appear.
 - **It does not measure how finished anything is.** Progress is the status each issue is in and what moved.
 - **Counts of changes are not effort.** One person's 200 edits can be a bulk edit.
@@ -41,7 +41,7 @@ Channel summarisation only knows what people choose to write in a channel. It ca
 - Excel timesheets, and reading them from OneDrive through Microsoft Graph.
 - Azure DevOps.
 
-The code for both exists and is tested against simulated systems, but was never run on DT3 data and is not loaded by the live worker. It is kept in case the decision changes.
+The Excel reader, the OneDrive reader and the older Azure DevOps time source exist and are tested against simulated systems, but were never run on DT3 data and are not loaded by the live worker. They are kept in case the decision changes. The Azure DevOps activity report was removed on 2026-10-23.
 
 ## Open questions
 
