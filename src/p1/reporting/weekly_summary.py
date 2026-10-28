@@ -198,7 +198,8 @@ def generate_weekly_rollup(
         for message_id, body in _blocker_bodies(blocker, channel_id, config, db_path)
     }
 
-    parts = [f"# {config.display_name} — Weekly Roll-up ({facts.week_start} to {facts.week_end})", ""]
+    # Bold, not "# ": Teams renders "##" headings but shows a lone "#" literally.
+    parts = [f"**{config.display_name} — Weekly Roll-up ({facts.week_start} to {facts.week_end})**", ""]
     parts.extend(_render_participation(facts, name_of))
     parts.extend(_render_recurring_blockers(facts.recurring_blockers, body_by_id, name_of))
     parts.extend(

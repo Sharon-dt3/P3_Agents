@@ -204,7 +204,8 @@ def _render_digest_markdown(
     blocker_follow_ups: dict[int, FollowUp] | None = None,
     author_by_id: dict[str, str] | None = None,
 ) -> str:
-    parts = [f"# {display_name} — Daily Summary ({day.isoformat()})", ""]
+    # Bold, not "# ": Teams renders "##" headings but shows a lone "#" literally.
+    parts = [f"**{display_name} — Daily Summary ({day.isoformat()})**", ""]
 
     def who(message_id: str, author_id: str | None = None) -> str:
         # "Who did what": the author is looked up in code from the line's own
