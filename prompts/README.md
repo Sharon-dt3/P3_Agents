@@ -53,7 +53,7 @@ reproducible against the version they actually used.
 - `chn13_daily_summary` (CHN-13) -- turns one content section's worth
   of already-gathered facts (what moved / blockers raised / decisions
   taken / questions still awaiting an answer) into grounded prose, never
-  deciding what counts as a fact itself. Current version: v2 -- v1 wrote
+  deciding what counts as a fact itself. Current version: v6 (2026-10-28) -- every line is rendered after its author's name ("**Vamshi Krishna:** ..."), but v5 still wrote third-person prose about the author, so live lines read "**Vamshi Krishna:** The author cannot create a Microsoft ID." and "One person asked ..."; v6 says never to refer to the author in the line and to start with what was said or done. Measured on the same live messages (mock channel, 2026-10-27): "Can't create a Microsoft ID.", "Asked whether a mail can be sent to Alfred with the requirements.", nothing dropped by grounding. Earlier version: v5 -- v2 -- v1 wrote
   exactly one line per fact regardless of how many distinct points that
   fact's own message actually contained, silently compressing a bulky,
   multi-point update into a single sentence; v2 (2026-10-01) asks for
