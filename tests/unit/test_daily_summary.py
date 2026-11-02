@@ -375,6 +375,25 @@ def test_a_question_with_a_reply_is_no_longer_awaiting_an_answer(db_path):
     assert "answered." in result.content
 
 
+def test_an_answered_question_is_shown_as_plain_text_not_teams_html(db_path):
+    # Live, 2026-11-02: Teams stores bodies as HTML, and this section quotes
+    # the body directly, so "<p><at id=...>" markup reached the digest.
+    _seed_fact(
+        db_path, message_id="m-q7", author_id="alice", label="question",
+        body='<p><at id="0">Bob</at>&nbsp;can you share the plan?</p>',
+    )
+    reply = _message(
+        id="m-q7-reply", author_id="bob", body="Shared.",
+        thread_root_id="m-q7", posted_at="2025-06-02T09:45:00+05:30",
+    )
+    MessageStore(db_path).upsert_messages([reply])
+
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), FakeGateway([]), db_path=db_path)
+
+    assert "Bob can you share the plan?" in result.content
+    assert "<p>" not in result.content and "&nbsp;" not in result.content
+
+
 def test_the_digest_markdown_honestly_says_so_when_nothing_was_answered_today(db_path):
     _seed_fact(
         db_path, message_id="m-q6", author_id="alice", label="question",

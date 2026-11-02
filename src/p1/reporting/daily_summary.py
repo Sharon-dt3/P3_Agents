@@ -72,6 +72,7 @@ from p1.reporting.facts import (
     SECTION_ORDER,
     DailyFact,
     gather_daily_facts,
+    plain_text,
     render_facts_block,
 )
 from p1.reporting.participation_rendering import render_participation_section
@@ -246,7 +247,7 @@ def _render_digest_markdown(
                 parts.append("- No questions were answered today.")
             else:
                 for fact in answered_questions:
-                    parts.append(f"- {who(fact.message_id, fact.author_id)}{fact.body_raw} ([source]({fact.permalink})) — answered.")
+                    parts.append(f"- {who(fact.message_id, fact.author_id)}{plain_text(fact.body_raw)} ([source]({fact.permalink})) — answered.")
             parts.append("")
 
     parts.extend(render_participation_section(participation, db_path=db_path, roster_size=roster_size))

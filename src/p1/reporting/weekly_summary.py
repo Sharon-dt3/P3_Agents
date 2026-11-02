@@ -27,8 +27,6 @@ validator, not just a prompt instruction.
 
 from __future__ import annotations
 
-import html
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date as date_type
@@ -39,6 +37,7 @@ from pydantic import BaseModel, field_validator
 from p1.config.schema import ChannelConfig
 from p1.llm.structured import generate_structured
 from p1.prompts import Prompt, PromptRegistry
+from p1.reporting.facts import plain_text
 from p1.reporting.weekly_facts import (
     ParticipationTrend,
     RecurringBlocker,
@@ -84,13 +83,6 @@ class WeeklyRollupResult:
     facts: WeeklyFacts
     narrative: str
     content: str
-
-
-def _plain(body: str) -> str:
-    """A quoted message as readable text: Teams stores bodies as HTML
-    (<p>...</p>, &nbsp;), which would otherwise print as literal markup
-    in the roll-up. Display only -- the stored body is never changed."""
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body or ""))).strip()
 
 
 def _format_pct(rate: float) -> str:
@@ -139,7 +131,7 @@ def _render_recurring_blockers(
             days_str = ", ".join(blocker.days)
             lines.append(f"- **{name_of(blocker.author_id)}** raised a blocker on more than one day this week ({days_str}):")
             for message_id in blocker.message_ids:
-                lines.append(f'  - "{_plain(body_by_id[message_id])}"')
+                lines.append(f'  - "{plain_text(body_by_id[message_id])}"')
     lines.append("")
     return lines
 
@@ -153,7 +145,7 @@ def _render_fact_list(
     else:
         for fact in facts:
             lines.append(
-                f'- {fact.date}, **{name_of(fact.author_id)}**: "{_plain(fact.body_raw)}" ([source]({fact.permalink}))'
+                f'- {fact.date}, **{name_of(fact.author_id)}**: "{plain_text(fact.body_raw)}" ([source]({fact.permalink}))'
             )
     lines.append("")
     return lines

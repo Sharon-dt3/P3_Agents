@@ -33,6 +33,8 @@ reply substantively answers it.
 
 from __future__ import annotations
 
+import html
+import re
 from dataclasses import dataclass
 from datetime import date as date_type
 from pathlib import Path
@@ -62,6 +64,13 @@ _SELECT_CLASSIFIED_MESSAGES_SQL = (
     "WHERE m.channel_id = :channel_id AND m.is_deleted = 0 "
     "ORDER BY m.posted_at"
 )
+
+
+def plain_text(body: str) -> str:
+    """A quoted message as readable text: Teams stores bodies as HTML
+    (<p>...</p>, &nbsp;), which would otherwise print as literal markup
+    in a digest. Display only -- the stored body is never changed."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body or ""))).strip()
 
 
 @dataclass(frozen=True)
