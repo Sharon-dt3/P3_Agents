@@ -74,8 +74,10 @@ from p1.reporting.facts import (
     gather_daily_facts,
     plain_text,
     render_facts_block,
+    replies_to_questions,
 )
 from p1.reporting.participation_rendering import render_participation_section
+from p1.reporting.question_answers import Answer, check_answers
 from p1.storage.db import DEFAULT_DB_PATH
 from p1.storage.digests_repo import DigestStore
 from p1.storage.members_repo import resolve_display_name
@@ -132,6 +134,7 @@ class DailySummaryResult:
     answered_questions: list[DailyFact]
     content: str
     blocker_follow_ups: dict[int, FollowUp] = field(default_factory=dict)
+    question_answers: dict[str, Answer] = field(default_factory=dict)
 
 
 # The model writes a line (or several) per fact. A fixed 1024-token answer limit was enough for a quiet day,
@@ -203,6 +206,7 @@ def _render_digest_markdown(
     roster_size: int | None = None,
     blocker_follow_ups: dict[int, FollowUp] | None = None,
     author_by_id: dict[str, str] | None = None,
+    question_answers: dict[str, Answer] | None = None,
 ) -> str:
     # Bold, not "# ": Teams renders "##" headings but shows a lone "#" literally.
     parts = [f"**{display_name} — Daily Summary ({day.isoformat()})**", ""]
@@ -248,7 +252,14 @@ def _render_digest_markdown(
                 parts.append("- No questions were answered today.")
             else:
                 for fact in answered_questions:
-                    parts.append(f"- {who(fact.message_id, fact.author_id)}{plain_text(fact.body_raw)} ([source]({fact.permalink})) — answered.")
+                    answer = (question_answers or {}).get(fact.message_id)
+                    if answer is None:
+                        note = " — answered."
+                    else:
+                        # Checked in code (see question_answers): a real piece of a later reply in the same thread.
+                        answerer = resolve_display_name(answer.author_id, db_path=db_path) if answer.author_id else "someone"
+                        note = f" — answered by {answerer}: “{answer.quote}” ([source]({answer.permalink}))"
+                    parts.append(f"- {who(fact.message_id, fact.author_id)}{plain_text(fact.body_raw)} ([source]({fact.permalink})){note}")
             parts.append("")
 
     parts.extend(render_participation_section(participation, db_path=db_path, roster_size=roster_size))
@@ -268,7 +279,23 @@ def generate_daily_summary(
     registry = prompt_registry or PromptRegistry()
     prompt = registry.get(DAILY_SUMMARY_CAPABILITY)
 
-    facts_by_section, permalink_by_id, answered_questions = gather_daily_facts(channel_id, day, config, db_path)
+    facts_by_section, permalink_by_id, replied_questions = gather_daily_facts(channel_id, day, config, db_path)
+
+    # A reply is not always an answer (see question_answers). Questions no reply answers go back to "still awaiting
+    # an answer", before that section is written.
+    question_answers = check_answers(
+        gateway, registry, replied_questions, replies_to_questions(replied_questions, db_path),
+        lambda member_id: resolve_display_name(member_id, db_path=db_path) if member_id else "someone",
+    )
+    if question_answers is None:  # switched off: the old rule, any later reply from someone else counts
+        question_answers = {}
+        answered_questions = replied_questions
+    else:
+        answered_questions = [q for q in replied_questions if q.message_id in question_answers]
+        facts_by_section["questions"] = sorted(
+            facts_by_section["questions"] + [q for q in replied_questions if q.message_id not in question_answers],
+            key=lambda fact: fact.posted_at,
+        )
 
     section_lines: dict[str, list[FactualLine]] = {}
     dropped: dict[str, list[GroundingFailure]] = {}
@@ -294,7 +321,7 @@ def generate_daily_summary(
     content = _render_digest_markdown(
         config.display_name, day, section_lines, permalink_by_id, participation, answered_questions,
         db_path=db_path, roster_size=len(config.roster), blocker_follow_ups=blocker_follow_ups,
-        author_by_id=author_by_id,
+        author_by_id=author_by_id, question_answers=question_answers,
     )
 
     return DailySummaryResult(
@@ -306,6 +333,7 @@ def generate_daily_summary(
         answered_questions=answered_questions,
         content=content,
         blocker_follow_ups=blocker_follow_ups,
+        question_answers=question_answers,
     )
 
 

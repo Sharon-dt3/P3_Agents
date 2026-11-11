@@ -84,6 +84,7 @@ class DailyFact:
     permalink: str
     label: str
     posted_at: str = ""
+    thread_root_id: str | None = None
 
 
 def gather_daily_facts(
@@ -171,6 +172,7 @@ def gather_daily_facts(
             permalink=item["permalink"],
             label=item["label"],
             posted_at=item["posted_at"],
+            thread_root_id=item["thread_root_id"],
         )
         permalink_by_id[item["message_id"]] = item["permalink"]
         if item["label"] == "question" and item["message_id"] in answered:
@@ -208,6 +210,17 @@ def _answered_question_ids(conn, question_rows: list) -> set[str]:
     if not question_rows:
         return set()
 
+    return set(_later_replies(conn, question_rows))
+
+
+def _later_replies(conn, question_rows: list) -> dict[str, list]:
+    """{question message_id: [reply rows]} for the questions that have at
+    least one: non-deleted messages in the question's own thread, posted
+    after it, by someone other than the asker (see _answered_question_ids).
+    Each row has id, author_id, posted_at, body_raw and permalink."""
+    if not question_rows:
+        return {}
+
     effective_thread_id = {
         row["message_id"]: (row["thread_root_id"] or row["message_id"]) for row in question_rows
     }
@@ -217,12 +230,12 @@ def _answered_question_ids(conn, question_rows: list) -> set[str]:
 
     placeholders = ", ".join("?" for _ in thread_ids)
     sql = (
-        "SELECT id, author_id, thread_root_id, posted_at FROM messages "
-        f"WHERE thread_root_id IN ({placeholders}) AND is_deleted = 0"
+        "SELECT id, author_id, thread_root_id, posted_at, body_raw, permalink FROM messages "
+        f"WHERE thread_root_id IN ({placeholders}) AND is_deleted = 0 ORDER BY posted_at"
     )
     reply_rows = conn.execute(sql, thread_ids).fetchall()
 
-    answered: set[str] = set()
+    replies: dict[str, list] = {}
     for qid, tid in effective_thread_id.items():
         q_posted_at = question_posted_at[qid]
         for row in reply_rows:
@@ -230,9 +243,38 @@ def _answered_question_ids(conn, question_rows: list) -> set[str]:
                 continue
             if row["author_id"] == question_author[qid]:
                 continue
-            answered.add(qid)
-            break
-    return answered
+            replies.setdefault(qid, []).append(row)
+    return replies
+
+
+@dataclass(frozen=True)
+class Reply:
+    message_id: str
+    author_id: str | None
+    posted_at: str
+    body_raw: str
+    permalink: str
+
+
+def replies_to_questions(questions: list[DailyFact], db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, list[Reply]]:
+    """The later replies from other people for each question that has any
+    (the same replies that make gather_daily_facts list a question as
+    answered), for p1.reporting.question_answers to check."""
+    rows = [
+        {"message_id": q.message_id, "thread_root_id": q.thread_root_id, "posted_at": q.posted_at, "author_id": q.author_id}
+        for q in questions
+    ]
+    conn = get_connection(db_path)
+    try:
+        found = _later_replies(conn, rows)
+    finally:
+        conn.close()
+    return {
+        qid: [
+            Reply(r["id"], r["author_id"], r["posted_at"], r["body_raw"] or "", r["permalink"] or "") for r in replies
+        ]
+        for qid, replies in found.items()
+    }
 
 
 def render_facts_block(facts: list[DailyFact]) -> str:

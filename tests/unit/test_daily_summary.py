@@ -94,6 +94,13 @@ def db_path(tmp_path):
     return path
 
 
+@pytest.fixture()
+def old_answer_rule(monkeypatch):
+    """Which replies are candidates (same thread, later, someone else) is the rule these tests check. With the
+    answer check switched off, every candidate counts as an answer, as before the check existed."""
+    monkeypatch.setenv("P1_ANSWER_CHECK", "0")
+
+
 class FakeGateway:
     """Stand-in for LLMGateway: returns canned tool-call JSON in order,
     and records every prompt it was actually called with."""
@@ -226,6 +233,7 @@ def test_two_of_a_messages_own_points_sharing_a_label_are_merged_not_duplicated(
     assert all(l.message_id == "m-same-label" for l in lines)
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_a_question_among_a_messages_own_points_is_still_tracked_for_answers(db_path):
     # A question that only exists as one of a message's OWN points (its
     # dominant label is "update") must still be checked for an answer
@@ -347,6 +355,7 @@ def test_a_question_with_no_reply_is_still_awaiting_an_answer(db_path):
     assert [line.message_id for line in result.section_lines["questions"]] == ["m-q1"]
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_a_question_with_a_reply_is_no_longer_awaiting_an_answer(db_path):
     _seed_fact(
         db_path, message_id="m-q2", author_id="alice", label="question",
@@ -375,6 +384,7 @@ def test_a_question_with_a_reply_is_no_longer_awaiting_an_answer(db_path):
     assert "answered." in result.content
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_an_answered_question_is_shown_as_plain_text_not_teams_html(db_path):
     # Live, 2026-11-02: Teams stores bodies as HTML, and this section quotes
     # the body directly, so "<p><at id=...>" markup reached the digest.
@@ -407,6 +417,7 @@ def test_the_digest_markdown_honestly_says_so_when_nothing_was_answered_today(db
     assert "- No questions were answered today." in result.content
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_a_question_posted_mid_thread_is_answered_by_a_later_sibling_reply(db_path):
     # The question itself is a REPLY within an existing thread (its own
     # thread_root_id points at the thread's real first message, "m-root"),
@@ -493,6 +504,7 @@ def test_the_askers_own_follow_up_in_the_thread_does_not_answer_their_question(d
     assert result.answered_questions == []
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_another_persons_reply_still_answers_it_even_when_the_asker_also_followed_up(db_path):
     _seed_fact(
         db_path, message_id="m-q6", author_id="alice", label="question",
@@ -980,6 +992,7 @@ def test_the_name_comes_from_the_lines_message_not_from_what_the_model_wrote(db_
     assert "Alice" not in result.content.split("## Participation")[0]
 
 
+@pytest.mark.usefixtures("old_answer_rule")
 def test_an_answered_question_names_who_asked_it(db_path):
     _set_name(db_path, "alice", "Alice Perera")
     _seed_fact(db_path, message_id="m-qa", author_id="alice", label="question", body="Should we roll this out today?")
@@ -992,3 +1005,108 @@ def test_an_answered_question_names_who_asked_it(db_path):
     result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), FakeGateway([]), db_path=db_path)
 
     assert "- **Alice Perera:** Should we roll this out today?" in result.content
+
+
+# --- the answer check: is a reply really an answer? ---------------------------
+
+def _answers(*items) -> str:
+    return json.dumps({"answers": [
+        {"question_id": q, "reply_message_id": r, "quote": quote} for q, r, quote in items
+    ]})
+
+
+@pytest.fixture()
+def asked_with_replies(db_path):
+    """Live, 2026-11-10: a question, then someone else's own question, then a real answer to that second one."""
+    _seed_fact(db_path, message_id="m-meet", author_id="alice", label="question", body="Do we have the meeting at 4 today?")
+    _seed_fact(
+        db_path, message_id="m-task", author_id="bob", label="question", body="Were you referring to the deployment task?",
+        thread_root_id="m-meet", posted_at="2025-06-02T09:45:00+05:30",
+    )
+    _seed_fact(
+        db_path, message_id="m-yes", author_id="carol", label="chatter", body="Yes, the deployment task.",
+        thread_root_id="m-meet", posted_at="2025-06-02T09:50:00+05:30",
+    )
+    return db_path
+
+
+def test_only_a_reply_that_really_answers_counts(asked_with_replies):
+    gateway = FakeGateway([
+        _answers(("Q2", "m-yes", "Yes, the deployment task.")),
+        _draft(_line("m-meet", "Alice asked whether the meeting is at 4 today.")),
+    ])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=asked_with_replies)
+
+    # The other person's own question did not answer Alice; Carol's reply answered Bob.
+    assert [line.message_id for line in result.section_lines["questions"]] == ["m-meet"]
+    assert [f.message_id for f in result.answered_questions] == ["m-task"]
+    assert "answered by carol: “Yes, the deployment task.”" in result.content
+    # Each question is shown only the replies that came after it, from someone else.
+    answer_prompt = gateway.prompts[0]
+    q1, q2 = answer_prompt.split("Q1.", 1)[1].split("Q2.", 1)
+    assert "m-task" in q1 and "m-yes" in q1
+    assert "m-yes" in q2 and "m-task" not in q2
+
+
+def test_no_answer_found_leaves_every_question_awaiting(asked_with_replies):
+    gateway = FakeGateway([
+        _answers(),
+        _draft(
+            _line("m-meet", "Alice asked whether the meeting is at 4 today."),
+            _line("m-task", "Bob asked whether the deployment task was meant."),
+        ),
+    ])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=asked_with_replies)
+
+    assert sorted(line.message_id for line in result.section_lines["questions"]) == ["m-meet", "m-task"]
+    assert result.answered_questions == []
+    assert "- No questions were answered today." in result.content
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ("Q1", "m-yes", "the meeting is at 4"),          # words that are not in the reply
+        ("Q2", "m-task", "Were you referring"),           # a reply that is not under that question
+        ("Q2", "m-made-up", "Yes, the deployment task."),  # a reply that does not exist
+        ("Q9", "m-yes", "Yes, the deployment task."),     # a question that does not exist
+    ],
+)
+def test_an_answer_that_does_not_check_out_is_ignored(asked_with_replies, bad):
+    gateway = FakeGateway([
+        _answers(bad),
+        _draft(
+            _line("m-meet", "Alice asked whether the meeting is at 4 today."),
+            _line("m-task", "Bob asked whether the deployment task was meant."),
+        ),
+    ])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=asked_with_replies)
+    assert result.answered_questions == []
+
+
+def test_when_the_check_fails_nothing_is_called_answered(asked_with_replies):
+    from p1.reporting.facts import gather_daily_facts, replies_to_questions
+    from p1.reporting.question_answers import check_answers
+
+    class Broken:
+        def generate(self, prompt, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    _, _, replied = gather_daily_facts(CHANNEL_ID, DAY, make_config(), asked_with_replies)
+    found = check_answers(Broken(), PromptRegistry(), replied, replies_to_questions(replied, asked_with_replies), str)
+    assert found == {}
+
+
+def test_no_extra_model_call_when_no_question_has_a_reply(db_path):
+    _seed_fact(db_path, message_id="m-q1", author_id="alice", label="question", body="Should we roll this out today?")
+    gateway = FakeGateway([_draft(_line("m-q1", "Alice is asking whether to roll this out today."))])
+    generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+    assert gateway.calls == 1
+
+
+def test_switched_off_brings_back_the_old_rule(asked_with_replies, monkeypatch):
+    monkeypatch.setenv("P1_ANSWER_CHECK", "0")
+    gateway = FakeGateway([])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=asked_with_replies)
+    assert sorted(f.message_id for f in result.answered_questions) == ["m-meet", "m-task"]
+    assert gateway.calls == 0
