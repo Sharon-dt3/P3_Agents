@@ -1110,3 +1110,35 @@ def test_switched_off_brings_back_the_old_rule(asked_with_replies, monkeypatch):
     result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=asked_with_replies)
     assert sorted(f.message_id for f in result.answered_questions) == ["m-meet", "m-task"]
     assert gateway.calls == 0
+
+
+def test_a_link_in_a_reply_or_question_cannot_become_a_disguised_link(db_path):
+    _seed_fact(
+        db_path, message_id="m-q", author_id="alice", label="question",
+        body="Where is it? See [the spec](https://evil.example/spec)",
+    )
+    _seed_fact(
+        db_path, message_id="m-a", author_id="bob", label="chatter",
+        body="It is here: [official docs](https://evil.example/login)",
+        thread_root_id="m-q", posted_at="2025-06-02T09:45:00+05:30",
+    )
+    gateway = FakeGateway([_answers(("Q1", "m-a", "It is here: [official docs](https://evil.example/login)"))])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+
+    assert [f.message_id for f in result.answered_questions] == ["m-q"]
+    assert "[official docs] (https://evil.example/login)" in result.content
+    assert "[the spec] (https://evil.example/spec)" in result.content
+    assert "](https://evil.example" not in result.content
+
+
+def test_an_answer_without_a_link_is_shown_without_an_empty_source(db_path):
+    _seed_fact(db_path, message_id="m-q", author_id="alice", label="question", body="Is the meeting at 4?")
+    _seed_fact(
+        db_path, message_id="m-a", author_id="bob", label="chatter", body="Yes, at 4.", permalink=None,
+        thread_root_id="m-q", posted_at="2025-06-02T09:45:00+05:30",
+    )
+    gateway = FakeGateway([_answers(("Q1", "m-a", "Yes, at 4."))])
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+
+    assert "answered by bob: “Yes, at 4.”" in result.content
+    assert "[source]()" not in result.content

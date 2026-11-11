@@ -66,6 +66,15 @@ _SELECT_CLASSIFIED_MESSAGES_SQL = (
 )
 
 
+def inert_markdown(text: str) -> str:
+    """Text people wrote, made safe to put into the digest as-is: a Markdown
+    link or image ("[words](url)") becomes plain text ("[words] (url)"), so
+    a message cannot put a disguised link into the summary. Teams renders
+    "[text](url)" as a clickable link (DECISION_LOG.md, 2026-09-20) but not
+    with a space before the "(". A bare URL stays visible as itself."""
+    return re.sub(r"\]\s*\(", "] (", text or "")
+
+
 def plain_text(body: str) -> str:
     """A quoted message as readable text: Teams stores bodies as HTML
     (<p>...</p>, &nbsp;), which would otherwise print as literal markup

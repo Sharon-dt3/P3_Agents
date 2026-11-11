@@ -72,6 +72,7 @@ from p1.reporting.facts import (
     SECTION_ORDER,
     DailyFact,
     gather_daily_facts,
+    inert_markdown,
     plain_text,
     render_facts_block,
     replies_to_questions,
@@ -232,7 +233,7 @@ def _render_digest_markdown(
                 follow_up = (blocker_follow_ups or {}).get(number) if section == "blockers" else None
                 if follow_up is not None:
                     # Checked in code (see blocker_followup): the words and a link, not a claim that it is resolved.
-                    note = f" — later today: “{follow_up.quote}” ([source]({follow_up.permalink}))"
+                    note = f" — later today: “{inert_markdown(follow_up.quote)}” ([source]({follow_up.permalink}))"
                 parts.append(f"- {who(line.message_id)}{line.text} ([source]({permalink})){note}")
         parts.append("")
 
@@ -258,8 +259,10 @@ def _render_digest_markdown(
                     else:
                         # Checked in code (see question_answers): a real piece of a later reply in the same thread.
                         answerer = resolve_display_name(answer.author_id, db_path=db_path) if answer.author_id else "someone"
-                        note = f" — answered by {answerer}: “{answer.quote}” ([source]({answer.permalink}))"
-                    parts.append(f"- {who(fact.message_id, fact.author_id)}{plain_text(fact.body_raw)} ([source]({fact.permalink})){note}")
+                        source = f" ([source]({answer.permalink}))" if answer.permalink else ""
+                        note = f" — answered by {answerer}: “{inert_markdown(answer.quote)}”{source}"
+                    question = inert_markdown(plain_text(fact.body_raw))
+                    parts.append(f"- {who(fact.message_id, fact.author_id)}{question} ([source]({fact.permalink})){note}")
             parts.append("")
 
     parts.extend(render_participation_section(participation, db_path=db_path, roster_size=roster_size))
