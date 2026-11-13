@@ -27,6 +27,7 @@ from p1.config.schema import ChannelConfig
 from p1.llm.gateway import LLMResponse
 from p1.reporting.weekly_facts import ExcludedMember
 from p1.reporting.weekly_summary import (
+    QUOTE_LIMIT,
     WeeklyNarrativeDraft,
     generate_and_persist_weekly_rollup,
     generate_weekly_rollup,
@@ -113,6 +114,17 @@ def _narrative(text: str) -> str:
     return json.dumps({"narrative": text})
 
 
+def _answers(*items: tuple[str, str, str]) -> str:
+    return json.dumps({"answers": [
+        {"question_id": q, "reply_message_id": r, "quote": quote} for q, r, quote in items
+    ]})
+
+
+# In the full scenario only dave-q1 has a reply inside the week (alice's), so the
+# answer check asks about it alone, as Q1, before the narrative call.
+_Q1_ANSWERED = _answers(("Q1", "dave-q1-reply", "text"))
+
+
 def _seed_full_scenario(db_path):
     """The scenario test_full_scenario_* hand-recomputes against below.
     Every number this test asserts is derived directly from these
@@ -156,7 +168,7 @@ def _seed_full_scenario(db_path):
 
 def test_full_scenario_every_figure_recomputes_by_hand(db_path):
     _seed_full_scenario(db_path)
-    gateway = _ScriptedGateway([_narrative("The team kept steady momentum through most of the week.")])
+    gateway = _ScriptedGateway([_Q1_ANSWERED, _narrative("The team kept steady momentum through most of the week.")])
 
     result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
     facts = result.facts
@@ -306,10 +318,106 @@ def test_weekly_decisions_and_unanswered_questions_name_who_posted_them(db_path)
     conn.commit()
     conn.close()
 
-    gateway = _ScriptedGateway([_narrative("The team kept steady momentum through most of the week.")])
+    gateway = _ScriptedGateway([_Q1_ANSWERED, _narrative("The team kept steady momentum through most of the week.")])
     result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
 
     decisions = result.content.split("## Decisions this week")[1].split("## ")[0]
     questions = result.content.split("## Questions that went unanswered all week")[1].split("## ")[0]
     assert '**Dave Fernando**: "We decided to launch Friday."' in decisions
     assert '**Dave Fernando**: "Are we still shipping Friday?"' in questions
+
+
+# --- 2026-11-13 live roll-up fixes ------------------------------------------
+
+
+def test_a_long_quote_is_cut_short_and_gets_a_source_link(db_path):
+    long_body = "Status report " + "with many words " * 60
+    _seed(db_path, "blk-1", "bob", date(2026, 6, 1), "blocker", body=long_body)
+    _seed(db_path, "blk-2", "bob", date(2026, 6, 3), "blocker", body="Still blocked on access.")
+    gateway = _ScriptedGateway([_narrative("Bob raised the same blocker twice.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+
+    blockers = result.content.split("## Recurring blockers")[1].split("## ")[0]
+    first = next(line for line in blockers.splitlines() if "Status report" in line)
+    quote = first.split('"')[1]
+    assert quote.endswith("…") and len(quote) <= QUOTE_LIMIT + 1
+    assert "([source](https://teams.microsoft.com/l/message/wksum-channel/blk-1))" in first
+    assert '"Still blocked on access." ([source](' in blockers
+
+
+def test_only_the_blocker_point_of_a_long_message_is_quoted(db_path):
+    """Live, 2026-11-13: the blocker in a long status message was stored as its
+    own point, but the roll-up quoted the whole message."""
+    from p1.storage.classification_points_repo import ClassificationPointsStore
+
+    _seed(db_path, "upd-1", "bob", date(2026, 6, 1), "update",
+          body="Did lots of work today. Also: No direct access to the repository. More updates here.")
+    _seed(db_path, "upd-2", "bob", date(2026, 6, 3), "update",
+          body="Busy day. Still no direct access to the repository.")
+    points = ClassificationPointsStore(db_path)
+    points.replace_for_message(message_id="upd-1", points=[
+        ("update", "Did lots of work today.", 0.9), ("blocker", "No direct access to the repository.", 0.9),
+    ])
+    points.replace_for_message(message_id="upd-2", points=[
+        ("update", "Busy day.", 0.9), ("blocker", "Still no direct access to the repository.", 0.9),
+    ])
+    gateway = _ScriptedGateway([_narrative("Bob was blocked on access.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+
+    blockers = result.content.split("## Recurring blockers")[1].split("## ")[0]
+    assert '"No direct access to the repository."' in blockers
+    assert '"Still no direct access to the repository."' in blockers
+    assert "Did lots of work today" not in blockers and "Busy day" not in blockers
+
+
+def test_a_reply_that_does_not_answer_leaves_the_question_unanswered(db_path):
+    _seed(db_path, "q-1", "dave", date(2026, 6, 1), "question", body="Is the meeting at four?")
+    _seed(db_path, "q-1-reply", "alice", date(2026, 6, 2), "question",
+          body="Can someone share the agenda?", thread_root_id="q-1")
+    gateway = _ScriptedGateway([_answers(), _narrative("A question went unanswered.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+
+    assert gateway.calls == 2
+    assert "Is the meeting at four?" in gateway.prompts[0]
+    # alice's reply is itself a question nobody answered, so it is listed too.
+    assert [f.message_id for f in result.facts.unanswered_questions] == ["q-1", "q-1-reply"]
+
+
+def test_a_quote_not_in_the_reply_is_not_accepted_as_an_answer(db_path):
+    _seed(db_path, "q-1", "dave", date(2026, 6, 1), "question", body="Is the meeting at four?")
+    _seed(db_path, "q-1-reply", "alice", date(2026, 6, 2), "update", body="Sorry, busy today.", thread_root_id="q-1")
+    gateway = _ScriptedGateway([_answers(("Q1", "q-1-reply", "Yes, at four.")), _narrative("A question went unanswered.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+    assert [f.message_id for f in result.facts.unanswered_questions] == ["q-1"]
+
+
+def test_the_askers_own_reply_and_next_weeks_reply_never_count(db_path):
+    _seed(db_path, "q-1", "dave", date(2026, 6, 1), "question", body="Is the meeting at four?")
+    _seed(db_path, "q-1-self", "dave", date(2026, 6, 2), "update", body="Anyone?", thread_root_id="q-1")
+    _seed(db_path, "q-1-late", "alice", date(2026, 6, 8), "update", body="Yes at four.", thread_root_id="q-1")
+    gateway = _ScriptedGateway([_narrative("A question went unanswered.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+    assert gateway.calls == 1  # no reply could answer, so no answer-check call
+    assert [f.message_id for f in result.facts.unanswered_questions] == ["q-1"]
+
+
+def test_answer_check_off_brings_back_the_old_rule(db_path, monkeypatch):
+    monkeypatch.setenv("P1_ANSWER_CHECK", "0")
+    _seed_full_scenario(db_path)
+    gateway = _ScriptedGateway([_narrative("The team kept steady momentum through most of the week.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+    assert gateway.calls == 1
+    assert [f.message_id for f in result.facts.unanswered_questions] == ["dave-q2", "dave-q3"]
+
+
+def test_a_long_narrative_is_rejected_and_retried(db_path):
+    long_text = "The team " + "kept working on many separate things " * 12 + "all week."
+    gateway = _ScriptedGateway([_narrative(long_text), _narrative("The team kept a steady pace.")])
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+    assert gateway.calls == 2
+    assert result.narrative == "The team kept a steady pace."
+
+
+def test_weekly_narrative_draft_rejects_more_than_three_sentences():
+    with pytest.raises(ValueError, match="at most 3 sentences"):
+        WeeklyNarrativeDraft(narrative="One. Two. Three. Four.")

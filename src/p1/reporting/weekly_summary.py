@@ -27,6 +27,8 @@ validator, not just a prompt instruction.
 
 from __future__ import annotations
 
+import dataclasses
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date as date_type
@@ -37,15 +39,18 @@ from pydantic import BaseModel, field_validator
 from p1.config.schema import ChannelConfig
 from p1.llm.structured import generate_structured
 from p1.prompts import Prompt, PromptRegistry
-from p1.reporting.facts import plain_text
+from p1.config.calendar import to_local
+from p1.reporting import question_answers
+from p1.reporting.facts import DailyFact, inert_markdown, plain_text, replies_to_questions
 from p1.reporting.weekly_facts import (
     ParticipationTrend,
     RecurringBlocker,
     WeeklyFact,
     WeeklyFacts,
     gather_weekly_facts,
+    weekly_questions,
 )
-from p1.storage.db import DEFAULT_DB_PATH, get_connection
+from p1.storage.db import DEFAULT_DB_PATH
 from p1.storage.digests_repo import DigestStore
 from p1.storage.members_repo import resolve_display_name
 
@@ -60,6 +65,26 @@ def _raw_id(member_id: str) -> str:
 
 WEEKLY_ROLLUP_CAPABILITY = "chn19_weekly_narrative"
 
+# A quoted message is cut to this many characters. Live, 2026-11-13: one
+# blocker quote was a whole multi-page test report.
+QUOTE_LIMIT = 200
+NARRATIVE_MAX_WORDS = 60
+NARRATIVE_MAX_SENTENCES = 3
+
+
+def short_quote(text: str, limit: int = QUOTE_LIMIT) -> str:
+    """A person's message as a short, safe quote: plain text, links made
+    inert, cut at a word boundary with "…" when longer than limit."""
+    quote = inert_markdown(plain_text(text))
+    if len(quote) <= limit:
+        return quote
+    cut = quote[:limit].rsplit(" ", 1)[0] or quote[:limit]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _source(permalink: str) -> str:
+    return f" ([source]({permalink}))" if permalink else ""
+
 
 class WeeklyNarrativeDraft(BaseModel):
     narrative: str
@@ -71,6 +96,15 @@ class WeeklyNarrativeDraft(BaseModel):
             raise ValueError(
                 "the narrative sentence must never contain a digit -- every figure is "
                 "already rendered elsewhere in the roll-up; describe the week in words only"
+            )
+        if len(value.split()) > NARRATIVE_MAX_WORDS:
+            raise ValueError(
+                f"the narrative must be at most {NARRATIVE_MAX_WORDS} words -- "
+                "write two or three short sentences"
+            )
+        if len(re.findall(r"[.!?](?:\s|$)", value.strip())) > NARRATIVE_MAX_SENTENCES:
+            raise ValueError(
+                f"the narrative must be at most {NARRATIVE_MAX_SENTENCES} sentences"
             )
         return value
 
@@ -120,9 +154,7 @@ def _render_participation(facts: WeeklyFacts, name_of: NameOf = _raw_id) -> list
     return lines
 
 
-def _render_recurring_blockers(
-    blockers: list[RecurringBlocker], body_by_id: dict[str, str], name_of: NameOf = _raw_id,
-) -> list[str]:
+def _render_recurring_blockers(blockers: list[RecurringBlocker], name_of: NameOf = _raw_id) -> list[str]:
     lines = ["## Recurring blockers", ""]
     if not blockers:
         lines.append("No recurring blockers this week.")
@@ -130,8 +162,9 @@ def _render_recurring_blockers(
         for blocker in blockers:
             days_str = ", ".join(blocker.days)
             lines.append(f"- **{name_of(blocker.author_id)}** raised a blocker on more than one day this week ({days_str}):")
-            for message_id in blocker.message_ids:
-                lines.append(f'  - "{plain_text(body_by_id[message_id])}"')
+            permalinks = blocker.permalinks or ("",) * len(blocker.quotes)
+            for quote, permalink in zip(blocker.quotes, permalinks):
+                lines.append(f'  - "{short_quote(quote)}"{_source(permalink)}')
     lines.append("")
     return lines
 
@@ -145,7 +178,7 @@ def _render_fact_list(
     else:
         for fact in facts:
             lines.append(
-                f'- {fact.date}, **{name_of(fact.author_id)}**: "{plain_text(fact.body_raw)}" ([source]({fact.permalink}))'
+                f'- {fact.date}, **{name_of(fact.author_id)}**: "{short_quote(fact.body_raw)}"{_source(fact.permalink)}'
             )
     lines.append("")
     return lines
@@ -185,6 +218,9 @@ def generate_weekly_rollup(
         return resolve_display_name(member_id, db_path=db_path)
 
     registry = prompt_registry or PromptRegistry()
+    checked = _checked_unanswered(channel_id, week_end, config, gateway, registry, name_of, db_path)
+    if checked is not None:
+        facts = dataclasses.replace(facts, unanswered_questions=checked)
     prompt: Prompt = registry.get(WEEKLY_ROLLUP_CAPABILITY)
     briefing_block = _render_briefing_block(facts, name_of)
     rendered_prompt = prompt.render(briefing_block=briefing_block)
@@ -192,16 +228,10 @@ def generate_weekly_rollup(
         gateway, rendered_prompt, WeeklyNarrativeDraft, tool_name="weekly_narrative",
     )
 
-    body_by_id = {
-        message_id: body
-        for blocker in facts.recurring_blockers
-        for message_id, body in _blocker_bodies(blocker, channel_id, config, db_path)
-    }
-
     # Bold, not "# ": Teams renders "##" headings but shows a lone "#" literally.
     parts = [f"**{config.display_name} — Weekly Roll-up ({facts.week_start} to {facts.week_end})**", ""]
     parts.extend(_render_participation(facts, name_of))
-    parts.extend(_render_recurring_blockers(facts.recurring_blockers, body_by_id, name_of))
+    parts.extend(_render_recurring_blockers(facts.recurring_blockers, name_of))
     parts.extend(
         _render_fact_list("Decisions this week", facts.decisions, "No decisions were taken this week.", name_of)
     )
@@ -227,26 +257,33 @@ def generate_weekly_rollup(
     )
 
 
-def _blocker_bodies(
-    blocker: RecurringBlocker, channel_id: str, config: ChannelConfig, db_path: str | Path,
-) -> list[tuple[str, str]]:
-    """Looks up each recurring blocker's own message body, so the
-    rendered roll-up can quote it verbatim -- RecurringBlocker itself
-    only carries message_ids (it is a grouping fact, not a rendering
-    one), the same separation WeeklyFact already draws for every other
-    section."""
-    if not blocker.message_ids:
+def _checked_unanswered(
+    channel_id: str, week_end: date_type, config: ChannelConfig, gateway, registry: PromptRegistry,
+    name_of: NameOf, db_path: str | Path,
+) -> list[WeeklyFact] | None:
+    """This week's questions that no reply within the week really answers,
+    using the same check as the daily summary (p1.reporting.question_answers):
+    only a later reply from someone else, posted on or before week_end, can
+    answer, and the model's pick is verified in code. A question with no such
+    reply is unanswered without any model call. If the check fails, nothing
+    is called answered. None when the check is off (P1_ANSWER_CHECK=0); the
+    old rule in weekly_facts then stands."""
+    if not question_answers.enabled():
+        return None
+    questions = weekly_questions(channel_id, week_end, config, db_path=db_path)
+    if not questions:
         return []
-    conn = get_connection(db_path)
-    try:
-        placeholders = ", ".join("?" for _ in blocker.message_ids)
-        rows = conn.execute(
-            f"SELECT id, body_raw FROM messages WHERE id IN ({placeholders})",
-            blocker.message_ids,
-        ).fetchall()
-    finally:
-        conn.close()
-    return [(row["id"], row["body_raw"]) for row in rows]
+    as_daily = [
+        DailyFact(q.message_id, q.author_id, q.body_raw, q.permalink, q.label, q.posted_at, q.thread_root_id)
+        for q in questions
+    ]
+    replies = {
+        qid: in_week
+        for qid, found in replies_to_questions(as_daily, db_path).items()
+        if (in_week := [r for r in found if to_local(r.posted_at, config.timezone).date() <= week_end])
+    }
+    answers = question_answers.check_answers(gateway, registry, as_daily, replies, name_of) or {}
+    return [q for q in questions if q.message_id not in answers]
 
 
 def generate_and_persist_weekly_rollup(

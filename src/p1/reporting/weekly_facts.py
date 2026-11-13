@@ -56,7 +56,7 @@ DECISION_LOG.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date as date_type
 from datetime import timedelta
 from pathlib import Path
@@ -116,6 +116,11 @@ class RecurringBlocker:
     author_id: str
     message_ids: tuple[str, ...]  # chronological order
     days: tuple[str, ...]  # distinct ISO dates, sorted, len >= 2
+    # Aligned with message_ids: the blocker text itself (only the blocker
+    # points of a multi-point message, never the whole message) and each
+    # message's link. Display only, so not part of equality.
+    quotes: tuple[str, ...] = field(default=(), compare=False)
+    permalinks: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,9 @@ class WeeklyFact:
     permalink: str
     label: str
     date: str  # ISO date, this message's own local day
+    # For the answer check (p1.reporting.question_answers). Not part of equality.
+    posted_at: str = field(default="", compare=False)
+    thread_root_id: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -283,6 +291,8 @@ def recurring_blockers(
                     author_id=author_id,
                     message_ids=tuple(r["message_id"] for r in author_rows),
                     days=tuple(d.isoformat() for d in distinct_days),
+                    quotes=tuple(r["body_raw"] or "" for r in author_rows),
+                    permalinks=tuple(r["permalink"] or "" for r in author_rows),
                 )
             )
     return result
@@ -308,6 +318,29 @@ def weekly_decisions(
     return sorted(facts, key=lambda f: (f.date, f.message_id))
 
 
+def weekly_questions(
+    channel_id: str,
+    week_end: date_type,
+    config: ChannelConfig,
+    *,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> list[WeeklyFact]:
+    """Every question asked this week, answered or not, for the answer
+    check in p1.reporting.weekly_summary."""
+    week_start, week_end = week_bounds(week_end)
+    rows = _roster_labeled_rows(channel_id, config, db_path)
+    facts = [
+        WeeklyFact(
+            message_id=r["message_id"], author_id=r["author_id"], body_raw=r["body_raw"],
+            permalink=r["permalink"], label=r["label"], date=r["date"].isoformat(),
+            posted_at=r["posted_at"], thread_root_id=r["thread_root_id"],
+        )
+        for r in rows
+        if r["label"] == "question" and r["permalink"] and week_start <= r["date"] <= week_end
+    ]
+    return sorted(facts, key=lambda f: (f.date, f.message_id))
+
+
 def unanswered_all_week_questions(
     channel_id: str,
     week_end: date_type,
@@ -315,6 +348,9 @@ def unanswered_all_week_questions(
     *,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> list[WeeklyFact]:
+    """The old rule (any later reply in the thread within the week counts
+    as an answer). Used only when the answer check is off
+    (P1_ANSWER_CHECK=0); see p1.reporting.weekly_summary."""
     week_start, week_end = week_bounds(week_end)
     rows = _roster_labeled_rows(channel_id, config, db_path)
     question_rows = [
