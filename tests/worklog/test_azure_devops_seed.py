@@ -68,6 +68,7 @@ class FakeAzureDevOps:
         self.existing_items = existing_items
         self.fail_on = fail_on
         self.iterations: dict[str, str] = {}
+        self.dateless: set[str] = set()  # iterations that already exist with no dates, as Azure DevOps makes "Sprint 1"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -79,7 +80,10 @@ class FakeAzureDevOps:
             return httpx.Response(200, json={"workItems": [{"id": i} for i in range(self.existing_items)]})
         if "classificationnodes/iterations" in url:
             if request.method == "GET":
-                return httpx.Response(200, json={"children": [{"name": n, "identifier": g} for n, g in self.iterations.items()]})
+                dates = {"startDate": "2026-01-01T00:00:00Z", "finishDate": "2026-01-02T00:00:00Z"}
+                return httpx.Response(
+                    200, json={"children": [{"name": n, "identifier": g, "attributes": {} if n in self.dateless else dates} for n, g in self.iterations.items()]}
+                )
             self.iterations[body["name"]] = f"guid-{body['name']}"
             return httpx.Response(200, json={"name": body["name"], "identifier": self.iterations[body["name"]]})
         if "teamsettings/iterations" in url:
@@ -87,12 +91,15 @@ class FakeAzureDevOps:
         if request.method == "POST" and "/workitems/$" in url:
             self.next_id += 1
             return httpx.Response(200, json={"id": self.next_id})
+        if request.method == "PATCH" and "classificationnodes" in url:
+            return httpx.Response(200, json={})
         if request.method == "PATCH":
             return httpx.Response(200, json={})
         return httpx.Response(404, json={"message": f"unexpected {request.method} {url}"})
 
     def writes(self, method: str) -> list[tuple[str, object]]:
         return [(u, b) for m, u, b in self.requests if m == method and ("workitems" in u.lower())]
+
 
 
 def loader(tmp_path: Path, fake: FakeAzureDevOps, identities: dict[str, str] | None = None) -> Loader:
@@ -223,6 +230,18 @@ def test_edits_are_made_as_the_assignee_at_their_past_time_and_never_in_the_futu
         assert field_value(body, "System.ChangedBy") in ("ana@example.com", "ben@example.com")
     sprint_two_task = [i for i in load.items if i.key == "US2.T1"][0]
     assert all(e.when > as_of for e in load.edits_of(sprint_two_task.key))
+
+
+def test_a_sprint_that_exists_without_dates_gets_its_dates(tmp_path: Path) -> None:
+    fake = FakeAzureDevOps()
+    fake.iterations["Sprint 1"] = "guid-Sprint 1"
+    fake.dateless.add("Sprint 1")
+    loader(tmp_path, fake).run(build_plan(mini_plan(), TZ), datetime(2026, 11, 9, 8, 0, tzinfo=TZ))
+    patched = [(u, b) for m, u, b in fake.requests if m == "PATCH" and "classificationnodes" in u]
+    assert len(patched) == 1
+    assert patched[0][0].split("?")[0].endswith("/iterations/Sprint%201")
+    assert patched[0][1]["attributes"] == {"startDate": "2026-11-09T00:00:00Z", "finishDate": "2026-11-13T00:00:00Z"}
+    assert not [r for r in fake.requests if r[0] == "POST" and r[2] and r[2].get("name") == "Sprint 1"]  # it is not created a second time
 
 
 def test_a_second_run_adds_nothing_twice(tmp_path: Path) -> None:

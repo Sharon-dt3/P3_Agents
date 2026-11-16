@@ -341,6 +341,7 @@ class Loader:
         in_team = {i.get("id") for i in (self._send("GET", team_url).get("value") or [])}
         for name, start, end in plan.iterations:
             node = by_name.get(name)
+            existed = node is not None
             if node is None:
                 node = self._send(
                     "POST",
@@ -348,6 +349,15 @@ class Loader:
                     json={"name": name, "attributes": {"startDate": f"{start}T00:00:00Z", "finishDate": f"{end}T00:00:00Z"}},
                 )
                 self.log(f"  created iteration {name}")
+            attributes = node.get("attributes") or {}
+            if existed and (not attributes.get("startDate") or not attributes.get("finishDate")):
+                # Azure DevOps makes a dateless "Sprint 1" with every new project; without dates it never shows on the sprint board
+                self._send(
+                    "PATCH",
+                    self._url(f"wit/classificationnodes/iterations/{quote(name, safe='')}?api-version={API}"),
+                    json={"name": name, "attributes": {"startDate": f"{start}T00:00:00Z", "finishDate": f"{end}T00:00:00Z"}},
+                )
+                self.log(f"  set the dates of {name}")
             self.ledger.data["iterations"][name] = node["identifier"]
             if node["identifier"] not in in_team:
                 self._send("POST", team_url, json={"id": node["identifier"]})
