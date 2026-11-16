@@ -30,7 +30,7 @@ TYPES = [
         "states": [
             {"name": "To Do", "category": "Proposed"},
             {"name": "Doing", "category": "InProgress"},
-            {"name": "Done", "category": "Complete"},
+            {"name": "Done", "category": "Completed"},
             {"name": "Removed", "category": "Removed"},
         ],
     },
@@ -40,7 +40,7 @@ TYPES = [
             {"name": "New", "category": "Proposed"},
             {"name": "Active", "category": "InProgress"},
             {"name": "Resolved", "category": "Resolved"},
-            {"name": "Closed", "category": "Complete"},
+            {"name": "Closed", "category": "Completed"},
         ],
     },
 ]
@@ -224,6 +224,16 @@ def test_projects_over_several_pages_are_all_found():
 def test_work_items_are_counted_by_the_category_of_their_state_and_removed_ones_are_left_out():
     text = report(busy_org())
     assert "- **Proj A**: 3 work items (1 to do, 1 in progress, 1 done)" in text  # the removed item is not part of the project's work
+
+
+@pytest.mark.parametrize("spelling", ["Completed", "Complete"])
+def test_a_finished_state_is_done_whichever_way_the_api_spells_its_category(spelling):
+    """A real organisation answers "Completed" for Agile's Closed. Read as unknown, every closed item silently left the report."""
+    reader_ = AzureDevOpsActivityReader.__new__(AzureDevOpsActivityReader)
+    reader_._url = lambda project, path: "u"
+    reader_._params = lambda **extra: {}
+    reader_._client = type("C", (), {"get_json": lambda self, url, params=None: {"value": [{"name": "Task", "states": [{"name": "Closed", "category": spelling}]}]}})()
+    assert reader_._categories("P", []) == {("Task", "Closed"): "Done"}
 
 
 def test_when_the_states_cannot_be_read_they_are_grouped_by_their_names_and_the_report_says_so():

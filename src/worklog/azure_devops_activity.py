@@ -9,7 +9,7 @@ scripts/worklog_check_azure_devops.py) to confirm:
   1. `GET {org}/_apis/projects` lists the projects the token can see, paged with $top and $skip, as {"value": [{"name": ...}]}. A token without the
      "Project and Team: Read" scope cannot list them; name the projects in the project file instead and the call is not made.
   2. `GET {org}/{project}/_apis/wit/workitemtypes` lists each work item type with its states and each state's category (Proposed, InProgress, Resolved,
-     Complete, Removed). Without it the state names are grouped by common words (New and To Do, Active and Doing, Closed and Done).
+     Completed, Removed). Without it the state names are grouped by common words (New and To Do, Active and Doing, Closed and Done).
   3. `POST {org}/{project}/_apis/wit/wiql` for all of a project's work items answers {"workItems": [{"id": n}]}, up to 20,000 of them.
   4. `POST {org}/{project}/_apis/wit/workitemsbatch` takes 200 ids and these fields, and returns an identity as {"displayName", "uniqueName"}.
   5. `GET {org}/{project}/_apis/wit/workitems/{id}/updates` lists each edit with `revisedBy` and only the fields that changed. Revision 1 is the creation, whose
@@ -80,7 +80,9 @@ ITEM_FIELDS = [
     "Microsoft.VSTS.Common.ResolvedDate",
     "Microsoft.VSTS.Common.StateChangeDate",
 ]
-CATEGORY_OF_STATE_CATEGORY = {"Proposed": TO_DO, "InProgress": IN_PROGRESS, "Resolved": DONE, "Complete": DONE}
+# Azure DevOps calls the finished category "Completed" (confirmed against a real organisation on 2026-11-16, where Agile's Closed state is Completed).
+# "Complete" is kept in case another version of the API spells it that way.
+CATEGORY_OF_STATE_CATEGORY = {"Proposed": TO_DO, "InProgress": IN_PROGRESS, "Resolved": DONE, "Completed": DONE, "Complete": DONE}
 REMOVED = "Removed"
 TO_DO_WORDS = {"new", "to do", "todo", "proposed", "approved", "open", "backlog", "ready", "design"}
 IN_PROGRESS_WORDS = {"active", "doing", "in progress", "committed", "in review", "in test", "development"}
