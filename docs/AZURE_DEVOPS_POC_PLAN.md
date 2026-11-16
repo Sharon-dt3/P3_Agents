@@ -4,7 +4,7 @@ Status: draft for review. Branch `v2-azure-devops-poc`.
 
 ## Why this exists
 
-The manager asked for a proof of concept to show a client before the end of November: a free Azure DevOps organisation (up to five users) loaded with sample code and work items, a six-week sprint plan with effort estimates, and the work summarizer reading it and posting its report to Teams by Friday 20 November 2026. The Jira version of the summarizer stays a separate deliverable. This plan is the sample project: "Service Desk Lite", a web app that a facilities maintenance company uses to dispatch service jobs to its technicians. The company, people and work are invented, and no client data is used.
+The manager asked for a proof of concept to show a client before the end of November: a free Azure DevOps organisation (up to five users) loaded with sample code and work items, a six-week sprint plan with effort estimates, and the work summarizer reading it and posting its report to Teams by Friday 20 November 2026. The Jira version of the summarizer stays a separate deliverable. This plan is the sample project: "Field Service Portal", a web app that a facilities maintenance company uses to dispatch service jobs to its technicians. The company, people and work are invented, and no client data is used.
 
 ## How it maps onto Azure DevOps
 
@@ -311,7 +311,7 @@ Acceptance criteria: The client receives a runbook (how to deploy, back up and r
 
 1. **Accounts.** Free Azure DevOps allows five users, each a Microsoft account. Only one personal Outlook account is planned so far. The other four people need accounts, or the plan uses fewer people. Each account's display name should be set to the name above so that "Assigned To" reads properly.
 2. **Dates.** The plan runs 9 November to 18 December so that sprint 1 is history and the review week is live. If the manager wants it to start on 16 November, every date moves a week and there is less history to show.
-3. **Product.** "Service Desk Lite" is invented. If the client works in a particular field, the titles can be reworded without changing the numbers.
+3. **Product.** "Field Service Portal" is invented. If the client works in a particular field, the titles can be reworded without changing the numbers.
 4. **Estimates.** They are round numbers, set so each person is at full planned capacity. They are not drawn from any real project.
 
 ## Totals
