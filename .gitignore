@@ -13,3 +13,6 @@ outcomes/
 *.orig
 _tmp_*
 _cloud_test_tmp/
+
+# Azure DevOps proof of concept: colleagues' emails and the loader ledger stay local
+seed/azure_devops_poc/*.local.json
