@@ -105,7 +105,7 @@ def test_an_activity_report_still_checks_its_schedule_channel_and_timezone():
 
 
 def test_an_unknown_report_kind_is_refused_with_the_choices():
-    with pytest.raises(ConfigError, match="'report' must be one of work_records, jira_activity, timesheet_activity, got 'weekly'"):
+    with pytest.raises(ConfigError, match="'report' must be one of work_records, jira_activity, timesheet_activity, azure_devops_activity, got 'weekly'"):
         parse_project_config(project_data(report="weekly"))
 
 

@@ -84,6 +84,19 @@ class ProjectActivity:
         return bool(self.changes or self.comments or self.created or self.resolved or self.counts[IN_PROGRESS])
 
 
+@dataclass(frozen=True)
+class Flavour:
+    """How the report talks about its system. The default is Jira; the Azure DevOps activity report uses the same report with its own words and links."""
+
+    system: str = "Jira"
+    item: str = "issue"  # what one thing in the system is called
+    links: str = "jira"  # which kind of address the report's links are: jira, or azure_devops
+    effort_note: str = ""  # said under the effort headings: how this system's hours were arrived at
+
+
+JIRA = Flavour()
+
+
 @dataclass
 class ActivitySummary:
     first_day: date
@@ -95,6 +108,9 @@ class ActivitySummary:
     projects: list[ProjectActivity]
     time_entries: list[WorkEntry]  # in the period
     last_time_logged: WorkEntry | None  # the most recent worklog on any visible project, whenever it was
+    flavour: Flavour = JIRA
+    problems: list[str] = field(default_factory=list)  # what could not be read or counted; a report with any is incomplete
+    base_url: str = ""  # where links point, for a system whose address has more than a host (Azure DevOps: https://dev.azure.com/org)
 
 
 def _day(d: date) -> str:
@@ -256,6 +272,9 @@ def _is_person(name: str) -> bool:
     return not name.endswith("(app)")
 
 
+PROBLEMS_SHOWN = 10
+
+
 def _key_order(key: str) -> tuple[str, int]:
     project, _, number = key.rpartition("-")
     return project, int(number) if number.isdigit() else 0
@@ -293,6 +312,29 @@ class _Links:
         return self.search(text, f"project = {project}" + (f' AND statusCategory = "{category}"' if category else ""))
 
 
+class _AzureLinks(_Links):
+    """The same links for Azure DevOps: a project opens its page and a work item opens the item. A count is left as plain text, because a search address that opens
+    exactly the items a count names has not been confirmed against a real organisation."""
+
+    def __init__(self, base_url: str, max_keys: int = MAX_LINK_KEYS) -> None:
+        self.base = base_url.rstrip("/")
+        self.max_keys = max_keys
+
+    def project(self, key: str) -> str:
+        if key in ("", "?"):
+            return key
+        return f"[{key}]({self.base}/{quote(key, safe='')})"
+
+    def issue(self, key: str) -> str:
+        return f"[#{key}]({self.base}/_workitems/edit/{key})"
+
+    def issues(self, text: str, keys: Any) -> str:
+        return text
+
+    def status(self, text: str, project: str, category: str | None, count: int) -> str:
+        return text
+
+
 def render_activity(
     summary: ActivitySummary,
     zone: ZoneInfo | None = None,
@@ -316,14 +358,15 @@ def render_activity(
     local = lambda m: m.astimezone(zone)
     span = _day(summary.first_day) if summary.first_day == summary.last_day else f"{_day(summary.first_day)} to {_day(summary.last_day)}"
     includes_today = summary.first_day <= summary.today <= summary.last_day
-    links = _Links(summary.host, max_link_keys)
+    fl = summary.flavour
+    links = _AzureLinks(summary.base_url, max_link_keys) if fl.links == "azure_devops" else _Links(summary.host, max_link_keys)
     lines = [
-        f"**Jira activity: {span}**",
+        f"**{fl.system} activity: {span}**",
         "",
         (
             f"Read from {summary.host} at {local(summary.as_of):%H:%M} ({summary.timezone}){', today included' if includes_today else ''}. "
-            f"This is what the Jira account used can see: {_plural(len(summary.projects), 'project')}. "
-            "It shows who changed what and the status each issue is in; it does not measure how finished anything is."
+            f"This is what the {fl.system} account used can see: {_plural(len(summary.projects), 'project')}. "
+            f"It shows who changed what and the status each {fl.item} is in; it does not measure how finished anything is."
         ),
     ]
 
@@ -356,7 +399,7 @@ def render_activity(
                     commented_on[who].add(issue)
         people = sorted(set(by_person) | set(comments), key=lambda n: (-len(by_person.get(n, [])), n))
         if not people:
-            lines.append("- No changes or comments in Jira today.")
+            lines.append(f"- No changes or comments in {fl.system} today.")
         for name in people:
             changes = by_person.get(name, [])
             issues = {c.issue_key for c in changes}
@@ -364,7 +407,7 @@ def render_activity(
             parts = []
             if changes:
                 parts.append(
-                    f"{_plural(len(changes), 'change')} on {links.issues(_plural(len(issues), 'issue'), issues)} in {', '.join(links.project(x) for x in projs)} ({_top_fields(changes)})"
+                    f"{_plural(len(changes), 'change')} on {links.issues(_plural(len(issues), fl.item), issues)} in {', '.join(links.project(x) for x in projs)} ({_top_fields(changes)})"
                 )
             if comments[name]:
                 parts.append(links.issues(_plural(comments[name], "comment"), commented_on[name]))
@@ -382,7 +425,8 @@ def render_activity(
         mix = ", ".join(
             links.status(f"{c[cat]} {label}", p.key, cat, c[cat]) for cat, label in ((TO_DO, "to do"), (IN_PROGRESS, "in progress"), (DONE, "done"))
         )
-        lines.append(f"- **{links.project(p.key)}, {p.name}**: {links.status(_plural(len(p.issues), 'issue'), p.key, None, len(p.issues))} ({mix})")
+        title = links.project(p.key) if p.key == p.name else f"{links.project(p.key)}, {p.name}"
+        lines.append(f"- **{title}**: {links.status(_plural(len(p.issues), fl.item), p.key, None, len(p.issues))} ({mix})")
         movement = []
         if p.created:
             movement.append(links.issues(f"{len(p.created)} created", [r.key for r in p.created]))
@@ -424,7 +468,7 @@ def render_activity(
                 workload[i.assignee][0 if i.category == TO_DO else 1] += 1
                 open_keys[i.assignee].append(i.key)
         for name, (todo, doing) in sorted(workload.items(), key=lambda kv: (-sum(kv[1]), kv[0])):
-            lines.append(f"  - {name} has {links.issues(_plural(todo + doing, 'open issue'), open_keys[name])} assigned ({todo} to do, {doing} in progress)")
+            lines.append(f"  - {name} has {links.issues(_plural(todo + doing, 'open ' + fl.item), open_keys[name])} assigned ({todo} to do, {doing} in progress)")
         moves = sorted((ch for ch in p.changes if ch.field == "status"), key=lambda ch: ch.when, reverse=True)
         for ch in moves[:STATUS_MOVES_SHOWN]:
             lines.append(f"  - {links.issue(ch.issue_key)} {ch.issue_title[:80]}: {ch.before} → {ch.after} ({ch.author}, {_day(local(ch.when).date())})")
@@ -441,12 +485,13 @@ def render_activity(
     days = _expected_days(summary, working_days, non_working_dates)
     expected = days * expected_minutes
     people = sorted({n for (n, _) in activity} | {n for (n, _), m in logged.items() if m})
-    lines += ["", "## Effort logged in Jira, against the day"]
+    lines += ["", f"## Effort logged in {fl.system}, against the day"]
     lines.append(
-        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in Jira is counted here."
+        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in {fl.system} is counted here."
+        + (f" {fl.effort_note}" if fl.effort_note else "")
     )
     if not people:
-        lines.append("- Nobody was active in Jira, and nobody logged time.")
+        lines.append(f"- Nobody was active in {fl.system}, and nobody logged time.")
     rows = []
     for name in people:
         total = sum(m for (n, _), m in logged.items() if n == name)
@@ -469,7 +514,7 @@ def render_activity(
         lines.append(f"- **{name}**: {_hours(total) if total else '0m'} logged of {_hours(expected)} expected{gap}{detail}")
 
     # ---- time logged
-    lines += ["", "## Time logged in Jira"]
+    lines += ["", f"## Time logged in {fl.system}"]
     if not summary.time_entries:
         lines.append("- Nobody logged time in this period.")
         last = summary.last_time_logged
@@ -488,6 +533,14 @@ def render_activity(
             for e in entries:
                 per_day[e.work_date] += e.minutes
             days = " · ".join(f"{_day(d)} {_hours(m)}" for d, m in sorted(per_day.items()))
-            issues_logged = links.issues(_plural(len({e.task_key for e in entries}), "issue"), {e.task_key for e in entries})
+            issues_logged = links.issues(_plural(len({e.task_key for e in entries}), fl.item), {e.task_key for e in entries})
             lines.append(f"- **{name}** in {links.project(proj)}: {_hours(sum(e.minutes for e in entries))} on {issues_logged} ({days})")
+
+    # ---- what could not be counted
+    if summary.problems:
+        lines += ["", "## Not counted: this report is incomplete"]
+        lines.append(f"- {_plural(len(summary.problems), 'thing')} could not be read or turned into time, so the figures above may be low:")
+        lines += [f"  - {text}" for text in summary.problems[:PROBLEMS_SHOWN]]
+        if len(summary.problems) > PROBLEMS_SHOWN:
+            lines.append(f"  - and {len(summary.problems) - PROBLEMS_SHOWN} more")
     return "\n".join(lines) + "\n"

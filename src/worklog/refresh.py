@@ -20,7 +20,7 @@ from spine.approval.proposals import Proposal
 
 from worklog import activity_job, timesheet_job
 from worklog.audit import scrub
-from worklog.config import ConfigError, ProjectConfig
+from worklog.config import AZURE_DEVOPS_ACTIVITY, ConfigError, ProjectConfig
 from worklog.hours import week_start_for
 from worklog.job import (
     ACTIVITY_DAILY_TYPE,
@@ -90,16 +90,15 @@ def make_activity_refresher(
         project_id = str(proposal.payload.get("project_id", ""))
         loaded = load_projects(projects_dir)
         config = next((c for c in loaded.projects if c.project_id == project_id), None)
-        if config is None or (proposal.type in ACTIVITY_TYPES and config.jira is None):
+        if config is None or (proposal.type in ACTIVITY_TYPES and (config.azure_devops if config.report == AZURE_DEVOPS_ACTIVITY else config.jira) is None):
             raise RefreshError(f"the settings for {project_id or 'this report'} cannot be found in {Path(projects_dir).name}, so it cannot be re-read")
         try:
             reader = (reader_factory or default_factory)(config, secrets)
             first, last = _period(proposal)
-            incomplete = None
             if proposal.type in TIMESHEET_TYPES:
                 content, refs, incomplete = timesheet_job.build_timesheet_content(config, reader, first, last, now_fn())  # type: ignore[arg-type]
             else:
-                content, refs = activity_job.build_activity_content(config, reader, first, last, now_fn())  # type: ignore[arg-type]
+                content, refs, incomplete = activity_job.build_activity_content(config, reader, first, last, now_fn())  # type: ignore[arg-type]
         except MissingSecretError as exc:
             raise RefreshError(str(exc)) from None
         except SourceError as exc:
