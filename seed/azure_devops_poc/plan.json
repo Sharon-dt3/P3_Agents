@@ -1,7 +1,7 @@
 {
   "product": "Field Service Portal",
   "process": "Agile",
-  "capacity_hours_per_person_per_week": 22,
+  "capacity_hours_per_person_per_week": 40,
   "people": [
     {
       "key": "Lead",
@@ -12,28 +12,28 @@
     },
     {
       "key": "DevA",
-      "name": "Esandu O",
+      "name": "Esandu Obadaarachchi",
       "job_title": "Front-end developer",
       "focus": "web screens and integrations",
       "account_email": null
     },
     {
       "key": "DevB",
-      "name": "Jayanth Y",
+      "name": "Jayanth Yogeswaran",
       "job_title": "Back-end developer",
       "focus": "data, services and business rules",
       "account_email": null
     },
     {
       "key": "QA",
-      "name": "Chanumi D",
+      "name": "Chanumi Dewanga",
       "job_title": "Quality engineer",
       "focus": "quality approach, checks and regression",
       "account_email": null
     },
     {
       "key": "Analyst",
-      "name": "Chamod W",
+      "name": "Chamod Wanigasekara",
       "job_title": "Business analyst and designer",
       "focus": "screens, wording and acceptance criteria",
       "account_email": null
@@ -55,13 +55,13 @@
       "goal": "Foundation: the app builds, people can sign in, the scope is agreed",
       "stories": 3,
       "points": 16,
-      "hours": 110,
+      "hours": 200,
       "by_role": {
-        "Lead": 22,
-        "DevA": 22,
-        "DevB": 22,
-        "QA": 22,
-        "Analyst": 22
+        "Lead": 40,
+        "DevA": 40,
+        "DevB": 40,
+        "QA": 40,
+        "Analyst": 40
       }
     },
     {
@@ -71,13 +71,13 @@
       "goal": "Jobs can be created, listed and annotated; a preview build for the manager's review",
       "stories": 4,
       "points": 21,
-      "hours": 110,
+      "hours": 200,
       "by_role": {
-        "Analyst": 22,
-        "DevA": 22,
-        "DevB": 22,
-        "QA": 22,
-        "Lead": 22
+        "Analyst": 40,
+        "DevA": 40,
+        "DevB": 40,
+        "QA": 40,
+        "Lead": 40
       }
     },
     {
@@ -87,13 +87,13 @@
       "goal": "Jobs are assigned and move through statuses with an audit trail; client walkthrough rehearsal",
       "stories": 4,
       "points": 24,
-      "hours": 110,
+      "hours": 200,
       "by_role": {
-        "Analyst": 22,
-        "DevA": 22,
-        "DevB": 22,
-        "QA": 22,
-        "Lead": 22
+        "Analyst": 40,
+        "DevA": 40,
+        "DevB": 40,
+        "QA": 40,
+        "Lead": 40
       }
     },
     {
@@ -103,13 +103,13 @@
       "goal": "People are told: email on assignment, Teams message on status change",
       "stories": 4,
       "points": 21,
-      "hours": 110,
+      "hours": 200,
       "by_role": {
-        "Analyst": 22,
-        "DevB": 22,
-        "DevA": 22,
-        "QA": 22,
-        "Lead": 22
+        "Analyst": 40,
+        "DevB": 40,
+        "DevA": 40,
+        "QA": 40,
+        "Lead": 40
       }
     },
     {
@@ -119,13 +119,13 @@
       "goal": "A manager's dashboard, CSV export, performance at realistic volume",
       "stories": 4,
       "points": 19,
-      "hours": 110,
+      "hours": 200,
       "by_role": {
-        "Analyst": 22,
-        "DevA": 22,
-        "DevB": 22,
-        "QA": 22,
-        "Lead": 22
+        "Analyst": 40,
+        "DevA": 40,
+        "DevB": 40,
+        "QA": 40,
+        "Lead": 40
       }
     },
     {
@@ -135,13 +135,13 @@
       "goal": "Fixes from client feedback and the handover pack (lighter on purpose)",
       "stories": 2,
       "points": 13,
-      "hours": 55,
+      "hours": 100,
       "by_role": {
-        "DevA": 11,
-        "DevB": 11,
-        "QA": 11,
-        "Lead": 11,
-        "Analyst": 11
+        "DevA": 20,
+        "DevB": 20,
+        "QA": 20,
+        "Lead": 20,
+        "Analyst": 20
       }
     }
   ],
@@ -158,31 +158,31 @@
           "title": "Set up the repository and branch policy",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 3
+          "original_estimate_hours": 6
         },
         {
           "title": "Create the automated build and checks pipeline",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 7
+          "original_estimate_hours": 13
         },
         {
           "title": "Scaffold the web app and the API",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Set up the database and its migrations",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 14
         },
         {
           "title": "Set up the staging environment",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         }
       ]
     },
@@ -196,27 +196,27 @@
       "tasks": [
         {
           "title": "Design the sign-in screens",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build sign-in and sessions",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build the role model: administrator, dispatcher, technician",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 7
+          "original_estimate_hours": 13
         },
         {
           "title": "Verify sign-in, sign-out and session expiry",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 14
         }
       ]
     },
@@ -230,45 +230,45 @@
       "tasks": [
         {
           "title": "Write acceptance criteria for sprints 1 to 3",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Write the glossary and data dictionary",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Agree the plan with the lead",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 3
+          "original_estimate_hours": 5
         },
         {
           "title": "Write the quality assurance approach",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Write the security baseline checklist",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 5
+          "original_estimate_hours": 9
         },
         {
           "title": "Write the code review guidelines",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Build the seed data tooling",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 7
+          "original_estimate_hours": 13
         }
       ]
     },
@@ -282,27 +282,27 @@
       "tasks": [
         {
           "title": "Design the job form",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build the create-job API",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Build the job table and validation",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Verify job creation, including invalid and duplicate entries",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -316,27 +316,27 @@
       "tasks": [
         {
           "title": "Design the job list",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Build the list and filter screen",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build search and paging in the API",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 14
         },
         {
           "title": "Verify the list, filters and paging with 500 jobs",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -350,21 +350,21 @@
       "tasks": [
         {
           "title": "Write the rules for notes and photos",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build attachment storage",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Verify photo and note uploads, size limits and removal",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -380,31 +380,31 @@
           "title": "Prepare the client preview build",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Review and merge the sprint's work",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Record the storage decision",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Check existing features still work before the preview",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Write the preview walkthrough script",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -418,27 +418,27 @@
       "tasks": [
         {
           "title": "Write the assignment rules",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build the assignment screen",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build the assignment API and rules",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Verify assignment, reassignment and unassigned jobs",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         }
       ]
     },
@@ -452,27 +452,27 @@
       "tasks": [
         {
           "title": "Define the statuses and their meaning",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build the status screen",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Build the status state machine",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Verify every allowed and refused status change",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 14
         }
       ]
     },
@@ -488,19 +488,19 @@
           "title": "Build the audit log",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 14
+          "original_estimate_hours": 25
         },
         {
           "title": "Write the audit report wording",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Verify the audit log records who, what and when",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -516,13 +516,13 @@
           "title": "Run the sprint review and rehearsal",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Update the user guide",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -536,27 +536,27 @@
       "tasks": [
         {
           "title": "Write the email wording",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build the email service",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build the notification preferences screen",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Verify email delivery, wording and opt-out",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -572,31 +572,31 @@
           "title": "Design the Teams integration",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build the Teams message sender",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build retries and failure handling",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Verify Teams messages, retries and failures",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Write the message templates",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -612,19 +612,19 @@
           "title": "Build notification settings and quiet hours",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Write the settings wording",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Verify notification settings and quiet hours",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         }
       ]
     },
@@ -640,19 +640,19 @@
           "title": "Review and merge the sprint's work",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 14
         },
         {
           "title": "Update the user guide",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Check the earlier sprints' features still work",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         }
       ]
     },
@@ -666,27 +666,27 @@
       "tasks": [
         {
           "title": "Design the dashboard",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Build the dashboard charts",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Build the summary queries",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Verify dashboard figures against the job list",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         }
       ]
     },
@@ -700,33 +700,33 @@
       "tasks": [
         {
           "title": "Build the export screen",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Build empty states and error messages",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Build the export API",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Verify the CSV export columns and special characters",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Write the export field list",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         }
       ]
     },
@@ -740,21 +740,21 @@
       "tasks": [
         {
           "title": "Find and fix the slow queries",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Set up the load measurement",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         },
         {
           "title": "Measure response times at 5,000 jobs",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -770,19 +770,19 @@
           "title": "Review and merge the sprint's work",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 12
+          "original_estimate_hours": 22
         },
         {
           "title": "Check the release candidate against the acceptance criteria",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 4
+          "original_estimate_hours": 7
         },
         {
           "title": "Write the user guide",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 10
+          "original_estimate_hours": 18
         }
       ]
     },
@@ -796,21 +796,21 @@
       "tasks": [
         {
           "title": "Fix the feedback items: screens",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Fix the feedback items: services",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 8
+          "original_estimate_hours": 15
         },
         {
           "title": "Verify the fixes with the client's own examples",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         }
       ]
     },
@@ -826,37 +826,37 @@
           "title": "Write the runbook",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 6
+          "original_estimate_hours": 11
         },
         {
           "title": "Final review",
           "assigned_to": "Sharon Silva",
           "role": "Lead",
-          "original_estimate_hours": 5
+          "original_estimate_hours": 9
         },
         {
           "title": "Write the handover and training notes",
-          "assigned_to": "Chamod W",
+          "assigned_to": "Chamod Wanigasekara",
           "role": "Analyst",
-          "original_estimate_hours": 11
+          "original_estimate_hours": 20
         },
         {
           "title": "Write the quality report",
-          "assigned_to": "Chanumi D",
+          "assigned_to": "Chanumi Dewanga",
           "role": "QA",
-          "original_estimate_hours": 5
+          "original_estimate_hours": 9
         },
         {
           "title": "Tidy up the code: screens",
-          "assigned_to": "Esandu O",
+          "assigned_to": "Esandu Obadaarachchi",
           "role": "DevA",
-          "original_estimate_hours": 3
+          "original_estimate_hours": 5
         },
         {
           "title": "Tidy up the code: services",
-          "assigned_to": "Jayanth Y",
+          "assigned_to": "Jayanth Yogeswaran",
           "role": "DevB",
-          "original_estimate_hours": 3
+          "original_estimate_hours": 5
         }
       ]
     }
