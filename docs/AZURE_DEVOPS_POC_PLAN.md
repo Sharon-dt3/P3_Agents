@@ -16,11 +16,11 @@ The manager asked for a proof of concept to show a client before the end of Nove
 
 | Person | Role | Focus |
 |---|---|---|
-| Priya Nair | Technical lead | pipeline, reviews, architecture, release |
-| Daniel Okafor | Front-end developer | web screens and integrations |
-| Mei Lin Chen | Back-end developer | data, services and business rules |
-| Sofia Almeida | Quality engineer | quality approach, checks and regression |
-| Arjun Mehta | Business analyst and designer | screens, wording and acceptance criteria |
+| Sharon Silva | Technical lead | pipeline, reviews, architecture, release |
+| Esandu O | Front-end developer | web screens and integrations |
+| Jayanth Y | Back-end developer | data, services and business rules |
+| Chanumi D | Quality engineer | quality approach, checks and regression |
+| Chamod W | Business analyst and designer | screens, wording and acceptance criteria |
 
 Capacity is 22 productive hours per person per week (110 h for the team), which leaves room for meetings and interruptions.
 
@@ -40,7 +40,7 @@ Sprint 6 is lighter on purpose: it holds the fixes from the client's feedback an
 
 Hours by person (original estimates):
 
-| Sprint | Priya Nair | Daniel Okafor | Mei Lin Chen | Sofia Almeida | Arjun Mehta | Team |
+| Sprint | Sharon Silva | Esandu O | Jayanth Y | Chanumi D | Chamod W | Team |
 |---|---|---|---|---|---|---|
 | 1 | 22 | 22 | 22 | 22 | 22 | 110 |
 | 2 | 22 | 22 | 22 | 22 | 22 | 110 |
@@ -53,7 +53,7 @@ Every person is planned at exactly 22 h in sprints 1 to 5 and 11 h in sprint 6. 
 
 ## What the loaded history looks like
 
-The summarizer works out time from when each edit to Completed Work happened, so a week of history needs edits dated on different days. The loader will create sprint 1 (9 to 13 November) as finished work, with Completed Work recorded on each day and totals close to, but not exactly, the estimates. Sprint 2 (this week, 16 to 20 November) is in progress. Back-dating needs the "bypass rules" permission on the organisation; that is untested until the organisation exists. If it is refused, the fallback is to record real edits each day this week and demonstrate on Friday.
+The summarizer works out time from when each edit to Completed Work happened, so a week of history needs edits dated on different days. The loader will create sprint 1 (9 to 13 November) as finished work, with Completed Work recorded in half-hour pieces across the days of the sprint. A finished task's Completed Work ends exactly equal to its estimate, and the loader checks that before it writes anything. Sprint 2 (this week, 16 to 20 November) is in progress. Back-dating needs the "bypass rules" permission on the organisation; it was tested on the real organisation and works.
 
 ## Sprint details
 
@@ -66,11 +66,11 @@ Acceptance criteria: A new developer clones the repository, runs one command and
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Set up the repository and branch policy | Priya Nair | 3 |
-| Create the automated build and checks pipeline | Priya Nair | 7 |
-| Scaffold the web app and the API | Daniel Okafor | 10 |
-| Set up the database and its migrations | Mei Lin Chen | 8 |
-| Set up the staging environment | Sofia Almeida | 8 |
+| Set up the repository and branch policy | Sharon Silva | 3 |
+| Create the automated build and checks pipeline | Sharon Silva | 7 |
+| Scaffold the web app and the API | Esandu O | 10 |
+| Set up the database and its migrations | Jayanth Y | 8 |
+| Set up the staging environment | Chanumi D | 8 |
 
 **US2. As a user, I can sign in with my work account** (Foundation and access; 8 points; 33 h)
 
@@ -78,10 +78,10 @@ Acceptance criteria: A user signs in with their work account and is signed out a
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Design the sign-in screens | Arjun Mehta | 6 |
-| Build sign-in and sessions | Daniel Okafor | 12 |
-| Build the role model: administrator, dispatcher, technician | Mei Lin Chen | 7 |
-| Verify sign-in, sign-out and session expiry | Sofia Almeida | 8 |
+| Design the sign-in screens | Chamod W | 6 |
+| Build sign-in and sessions | Esandu O | 12 |
+| Build the role model: administrator, dispatcher, technician | Jayanth Y | 7 |
+| Verify sign-in, sign-out and session expiry | Chanumi D | 8 |
 
 **US3. As a team, we agree what the first release contains and how quality is checked** (Foundation and access; 3 points; 41 h)
 
@@ -89,13 +89,13 @@ Acceptance criteria: Every story for sprints 1 to 3 has written acceptance crite
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Write acceptance criteria for sprints 1 to 3 | Arjun Mehta | 10 |
-| Write the glossary and data dictionary | Arjun Mehta | 6 |
-| Agree the plan with the lead | Priya Nair | 3 |
-| Write the quality assurance approach | Sofia Almeida | 6 |
-| Write the security baseline checklist | Priya Nair | 5 |
-| Write the code review guidelines | Priya Nair | 4 |
-| Build the seed data tooling | Mei Lin Chen | 7 |
+| Write acceptance criteria for sprints 1 to 3 | Chamod W | 10 |
+| Write the glossary and data dictionary | Chamod W | 6 |
+| Agree the plan with the lead | Sharon Silva | 3 |
+| Write the quality assurance approach | Chanumi D | 6 |
+| Write the security baseline checklist | Sharon Silva | 5 |
+| Write the code review guidelines | Sharon Silva | 4 |
+| Build the seed data tooling | Jayanth Y | 7 |
 
 ### Sprint 2: 2026-11-16 to 2026-11-20
 Goal: Jobs can be created, listed and annotated; a preview build for the manager's review.
@@ -106,10 +106,10 @@ Acceptance criteria: A dispatcher enters customer, site address, job type, prior
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Design the job form | Arjun Mehta | 6 |
-| Build the create-job API | Daniel Okafor | 10 |
-| Build the job table and validation | Mei Lin Chen | 8 |
-| Verify job creation, including invalid and duplicate entries | Sofia Almeida | 6 |
+| Design the job form | Chamod W | 6 |
+| Build the create-job API | Esandu O | 10 |
+| Build the job table and validation | Jayanth Y | 8 |
+| Verify job creation, including invalid and duplicate entries | Chanumi D | 6 |
 
 **US5. As a dispatcher, I can see and filter a list of jobs** (Service jobs; 5 points; 30 h)
 
@@ -117,10 +117,10 @@ Acceptance criteria: Dispatchers see jobs in a table with reference, customer, s
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Design the job list | Arjun Mehta | 4 |
-| Build the list and filter screen | Daniel Okafor | 12 |
-| Build search and paging in the API | Mei Lin Chen | 8 |
-| Verify the list, filters and paging with 500 jobs | Sofia Almeida | 6 |
+| Design the job list | Chamod W | 4 |
+| Build the list and filter screen | Esandu O | 12 |
+| Build search and paging in the API | Jayanth Y | 8 |
+| Verify the list, filters and paging with 500 jobs | Chanumi D | 6 |
 
 **US6. As a technician, I can attach photos and notes to a job** (Service jobs; 5 points; 18 h)
 
@@ -128,9 +128,9 @@ Acceptance criteria: A technician can add up to five photos (10 MB each) and fre
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Write the rules for notes and photos | Arjun Mehta | 6 |
-| Build attachment storage | Mei Lin Chen | 6 |
-| Verify photo and note uploads, size limits and removal | Sofia Almeida | 6 |
+| Write the rules for notes and photos | Chamod W | 6 |
+| Build attachment storage | Jayanth Y | 6 |
+| Verify photo and note uploads, size limits and removal | Chanumi D | 6 |
 
 **US7. As the manager, I can review a working preview build** (Service jobs; 3 points; 32 h)
 
@@ -138,11 +138,11 @@ Acceptance criteria: The manager can use a working build with sign-in, job creat
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Prepare the client preview build | Priya Nair | 10 |
-| Review and merge the sprint's work | Priya Nair | 8 |
-| Record the storage decision | Priya Nair | 4 |
-| Check existing features still work before the preview | Sofia Almeida | 4 |
-| Write the preview walkthrough script | Arjun Mehta | 6 |
+| Prepare the client preview build | Sharon Silva | 10 |
+| Review and merge the sprint's work | Sharon Silva | 8 |
+| Record the storage decision | Sharon Silva | 4 |
+| Check existing features still work before the preview | Chanumi D | 4 |
+| Write the preview walkthrough script | Chamod W | 6 |
 
 ### Sprint 3: 2026-11-23 to 2026-11-27
 Goal: Jobs are assigned and move through statuses with an audit trail; client walkthrough rehearsal.
@@ -153,10 +153,10 @@ Acceptance criteria: A dispatcher assigns an open job to one technician and can 
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Write the assignment rules | Arjun Mehta | 6 |
-| Build the assignment screen | Daniel Okafor | 12 |
-| Build the assignment API and rules | Mei Lin Chen | 10 |
-| Verify assignment, reassignment and unassigned jobs | Sofia Almeida | 8 |
+| Write the assignment rules | Chamod W | 6 |
+| Build the assignment screen | Esandu O | 12 |
+| Build the assignment API and rules | Jayanth Y | 10 |
+| Verify assignment, reassignment and unassigned jobs | Chanumi D | 8 |
 
 **US9. As a technician, I can update a job's status** (Assignment and workflow; 8 points; 36 h)
 
@@ -164,10 +164,10 @@ Acceptance criteria: A technician moves a job through New, Assigned, In progress
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Define the statuses and their meaning | Arjun Mehta | 6 |
-| Build the status screen | Daniel Okafor | 10 |
-| Build the status state machine | Mei Lin Chen | 12 |
-| Verify every allowed and refused status change | Sofia Almeida | 8 |
+| Define the statuses and their meaning | Chamod W | 6 |
+| Build the status screen | Esandu O | 10 |
+| Build the status state machine | Jayanth Y | 12 |
+| Verify every allowed and refused status change | Chanumi D | 8 |
 
 **US10. As a manager, I can see who changed a job and when** (Assignment and workflow; 5 points; 24 h)
 
@@ -175,9 +175,9 @@ Acceptance criteria: Every change to a job (created, assigned, status, notes) is
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Build the audit log | Priya Nair | 14 |
-| Write the audit report wording | Arjun Mehta | 4 |
-| Verify the audit log records who, what and when | Sofia Almeida | 6 |
+| Build the audit log | Sharon Silva | 14 |
+| Write the audit report wording | Chamod W | 4 |
+| Verify the audit log records who, what and when | Chanumi D | 6 |
 
 **US11. As the team, we rehearse the client walkthrough and review the sprint** (Assignment and workflow; 3 points; 14 h)
 
@@ -185,8 +185,8 @@ Acceptance criteria: The team walks through the client scenario from start to fi
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Run the sprint review and rehearsal | Priya Nair | 8 |
-| Update the user guide | Arjun Mehta | 6 |
+| Run the sprint review and rehearsal | Sharon Silva | 8 |
+| Update the user guide | Chamod W | 6 |
 
 ### Sprint 4: 2026-11-30 to 2026-12-04
 Goal: People are told: email on assignment, Teams message on status change.
@@ -197,10 +197,10 @@ Acceptance criteria: A technician receives an email within a minute of a job bei
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Write the email wording | Arjun Mehta | 6 |
-| Build the email service | Mei Lin Chen | 12 |
-| Build the notification preferences screen | Daniel Okafor | 10 |
-| Verify email delivery, wording and opt-out | Sofia Almeida | 6 |
+| Write the email wording | Chamod W | 6 |
+| Build the email service | Jayanth Y | 12 |
+| Build the notification preferences screen | Esandu O | 10 |
+| Verify email delivery, wording and opt-out | Chanumi D | 6 |
 
 **US13. As a dispatcher, I get a Teams message when a job's status changes** (Notifications; 8 points; 42 h)
 
@@ -208,11 +208,11 @@ Acceptance criteria: When a job's status changes, the dispatcher's Teams channel
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Design the Teams integration | Priya Nair | 6 |
-| Build the Teams message sender | Daniel Okafor | 12 |
-| Build retries and failure handling | Mei Lin Chen | 10 |
-| Verify Teams messages, retries and failures | Sofia Almeida | 8 |
-| Write the message templates | Arjun Mehta | 6 |
+| Design the Teams integration | Sharon Silva | 6 |
+| Build the Teams message sender | Esandu O | 12 |
+| Build retries and failure handling | Jayanth Y | 10 |
+| Verify Teams messages, retries and failures | Chanumi D | 8 |
+| Write the message templates | Chamod W | 6 |
 
 **US14. As a user, I can set which notifications I get and when** (Notifications; 5 points; 18 h)
 
@@ -220,9 +220,9 @@ Acceptance criteria: Each user chooses which notifications they receive and sets
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Build notification settings and quiet hours | Priya Nair | 8 |
-| Write the settings wording | Arjun Mehta | 6 |
-| Verify notification settings and quiet hours | Sofia Almeida | 4 |
+| Build notification settings and quiet hours | Sharon Silva | 8 |
+| Write the settings wording | Chamod W | 6 |
+| Verify notification settings and quiet hours | Chanumi D | 4 |
 
 **US15. As the team, we harden the notifications sprint** (Notifications; 3 points; 16 h)
 
@@ -230,9 +230,9 @@ Acceptance criteria: Everything from sprint 4 is reviewed and merged, the user g
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Review and merge the sprint's work | Priya Nair | 8 |
-| Update the user guide | Arjun Mehta | 4 |
-| Check the earlier sprints' features still work | Sofia Almeida | 4 |
+| Review and merge the sprint's work | Sharon Silva | 8 |
+| Update the user guide | Chamod W | 4 |
+| Check the earlier sprints' features still work | Chanumi D | 4 |
 
 ### Sprint 5: 2026-12-07 to 2026-12-11
 Goal: A manager's dashboard, CSV export, performance at realistic volume.
@@ -243,10 +243,10 @@ Acceptance criteria: A manager sees open jobs by status and priority, and jobs c
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Design the dashboard | Arjun Mehta | 8 |
-| Build the dashboard charts | Daniel Okafor | 12 |
-| Build the summary queries | Mei Lin Chen | 10 |
-| Verify dashboard figures against the job list | Sofia Almeida | 8 |
+| Design the dashboard | Chamod W | 8 |
+| Build the dashboard charts | Esandu O | 12 |
+| Build the summary queries | Jayanth Y | 10 |
+| Verify dashboard figures against the job list | Chanumi D | 8 |
 
 **US17. As a manager, I can export jobs to CSV** (Reporting and quality; 3 points; 24 h)
 
@@ -254,11 +254,11 @@ Acceptance criteria: A manager exports the filtered job list to CSV with referen
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Build the export screen | Daniel Okafor | 6 |
-| Build empty states and error messages | Daniel Okafor | 4 |
-| Build the export API | Mei Lin Chen | 6 |
-| Verify the CSV export columns and special characters | Sofia Almeida | 4 |
-| Write the export field list | Arjun Mehta | 4 |
+| Build the export screen | Esandu O | 6 |
+| Build empty states and error messages | Esandu O | 4 |
+| Build the export API | Jayanth Y | 6 |
+| Verify the CSV export columns and special characters | Chanumi D | 4 |
+| Write the export field list | Chamod W | 4 |
 
 **US18. As the team, we check performance at a realistic number of jobs** (Reporting and quality; 5 points; 22 h)
 
@@ -266,9 +266,9 @@ Acceptance criteria: With 5,000 jobs the list opens in under three seconds and t
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Find and fix the slow queries | Mei Lin Chen | 6 |
-| Set up the load measurement | Priya Nair | 10 |
-| Measure response times at 5,000 jobs | Sofia Almeida | 6 |
+| Find and fix the slow queries | Jayanth Y | 6 |
+| Set up the load measurement | Sharon Silva | 10 |
+| Measure response times at 5,000 jobs | Chanumi D | 6 |
 
 **US19. As the team, we prepare a release candidate** (Reporting and quality; 3 points; 26 h)
 
@@ -276,9 +276,9 @@ Acceptance criteria: The release candidate meets every acceptance criterion from
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Review and merge the sprint's work | Priya Nair | 12 |
-| Check the release candidate against the acceptance criteria | Sofia Almeida | 4 |
-| Write the user guide | Arjun Mehta | 10 |
+| Review and merge the sprint's work | Sharon Silva | 12 |
+| Check the release candidate against the acceptance criteria | Chanumi D | 4 |
+| Write the user guide | Chamod W | 10 |
 
 ### Sprint 6: 2026-12-14 to 2026-12-18
 Goal: Fixes from client feedback and the handover pack (lighter on purpose).
@@ -289,9 +289,9 @@ Acceptance criteria: Each point of client feedback from the walkthrough is fixed
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Fix the feedback items: screens | Daniel Okafor | 8 |
-| Fix the feedback items: services | Mei Lin Chen | 8 |
-| Verify the fixes with the client's own examples | Sofia Almeida | 6 |
+| Fix the feedback items: screens | Esandu O | 8 |
+| Fix the feedback items: services | Jayanth Y | 8 |
+| Verify the fixes with the client's own examples | Chanumi D | 6 |
 
 **US21. As the client, I get a handover pack** (Handover; 5 points; 33 h)
 
@@ -299,12 +299,12 @@ Acceptance criteria: The client receives a runbook (how to deploy, back up and r
 
 | Task | Owner | Original estimate (h) |
 |---|---|---|
-| Write the runbook | Priya Nair | 6 |
-| Final review | Priya Nair | 5 |
-| Write the handover and training notes | Arjun Mehta | 11 |
-| Write the quality report | Sofia Almeida | 5 |
-| Tidy up the code: screens | Daniel Okafor | 3 |
-| Tidy up the code: services | Mei Lin Chen | 3 |
+| Write the runbook | Sharon Silva | 6 |
+| Final review | Sharon Silva | 5 |
+| Write the handover and training notes | Chamod W | 11 |
+| Write the quality report | Chanumi D | 5 |
+| Tidy up the code: screens | Esandu O | 3 |
+| Tidy up the code: services | Jayanth Y | 3 |
 
 
 ## Open decisions
