@@ -34,8 +34,10 @@ import httpx
 
 API = "7.1"
 WORK_DAYS = 5
-EDIT_WINDOW_START_MIN = 15 * 60 + 30  # edits are made late afternoon, as people log time at the end of the day
-EDIT_WINDOW_SPAN_MIN = 150
+# A task is updated between 09:30 and 16:00, local time. A story closes up to 30 minutes after its last task and an epic up to 30 minutes after its last
+# story, so nothing is later than 17:00 and a report at 17:30 sees the whole day.
+EDIT_WINDOW_START_MIN = 9 * 60 + 30
+EDIT_WINDOW_SPAN_MIN = 390
 KICKOFF_DAY = 0  # the backlog is created on the first day of the first sprint
 EPIC_RELATION = "System.LinkTypes.Hierarchy-Reverse"  # child -> parent
 

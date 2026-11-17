@@ -232,6 +232,17 @@ def test_edits_are_made_as_the_assignee_at_their_past_time_and_never_in_the_futu
     assert all(e.when > as_of for e in load.edits_of(sprint_two_task.key))
 
 
+def test_every_edit_of_a_day_is_made_in_working_hours_so_a_report_at_half_past_five_sees_the_whole_day() -> None:
+    plan = json.loads(PLAN_FILE.read_text(encoding="utf-8"))
+    load = build_plan(plan, TZ)
+    work = [e for e in load.edits if "Microsoft.VSTS.Scheduling.CompletedWork" in e.fields]
+    assert work
+    for edit in load.edits:
+        minutes = edit.when.hour * 60 + edit.when.minute
+        assert 9 * 60 + 30 <= minutes <= 17 * 60, f"{edit.item_key} is edited at {edit.when:%H:%M}"
+    assert all(e.when.hour * 60 + e.when.minute <= 16 * 60 for e in work)  # time is logged by 16:00; a story or epic may close up to an hour later
+
+
 def test_closing_an_item_records_the_time_it_was_closed_not_the_time_of_loading(tmp_path: Path) -> None:
     fake = FakeAzureDevOps()
     load = build_plan(mini_plan(), TZ)
