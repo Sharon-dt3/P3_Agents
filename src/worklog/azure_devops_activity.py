@@ -110,6 +110,10 @@ NOISE_FIELDS = frozenset(
         "Microsoft.VSTS.Common.ClosedBy",
     }
 )
+# Azure DevOps moves a card to the board column that matches its new state by itself, and keeps an extension marker (a long GUID in its name) beside it.
+# Both say nothing about what a person did. A column on its own, with no state change in the same edit, is a person moving a card and still counts.
+BOARD_COLUMN_FIELDS = frozenset({"System.BoardColumn", "System.BoardColumnDone"})
+EXTENSION_MARKER_PREFIX = "WEF_"
 COMMENT_FIELD = "System.History"
 FIELD_NAMES = {
     "System.State": "status",
@@ -345,8 +349,12 @@ class AzureDevOpsActivityReader:
             if when is None or not (first_day <= self._local(when) <= last_day):
                 continue
             who = self._person(update.get("revisedBy"))
-            for field_name, delta in (update.get("fields") or {}).items():
-                if field_name in NOISE_FIELDS:
+            fields = update.get("fields") or {}
+            state_moved = "System.State" in fields
+            for field_name, delta in fields.items():
+                if field_name in NOISE_FIELDS or field_name.startswith(EXTENSION_MARKER_PREFIX):
+                    continue
+                if state_moved and field_name in BOARD_COLUMN_FIELDS:
                     continue
                 if field_name == COMMENT_FIELD:
                     project.comments.append((when, who, row.key))

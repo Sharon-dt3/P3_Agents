@@ -263,6 +263,30 @@ def test_people_changes_are_listed_with_friendly_field_names_and_creation_edits_
     assert "- **Bob Roy**: 1 change on 1 work item in Proj A (description 1); 1 comment" in text
 
 
+def test_board_columns_that_follow_a_state_change_are_not_extra_changes_but_a_card_moved_on_its_own_is():
+    marker = "WEF_D1F58D87B78542B8A1D066041650BDA7_Kanban.Column"
+    org = FakeOrg(
+        {
+            "Proj A": {
+                1: work_item(
+                    state="Doing",
+                    changed=THU_MORNING,
+                    updates=[
+                        update(1, ANN, "2026-10-20T05:00:00Z", **{"System.State": "To Do"}),
+                        # a state change: the column and the marker follow it by themselves
+                        update(2, ANN, WED, **{"System.State": {"oldValue": "To Do", "newValue": "Doing"}, "System.BoardColumn": "Doing", "System.BoardColumnDone": False, marker: "Doing"}),
+                        # a person dragging the card to another column, with no state change
+                        update(3, ANN, THU_MORNING, **{"System.BoardColumn": {"oldValue": "Doing", "newValue": "In review"}, marker: "In review"}),
+                    ],
+                )
+            }
+        }
+    )
+    text = report(org)
+    assert "  - Ann Lee: 2 changes (status 1, BoardColumn 1)" in text  # the state change once, and the card she moved on her own once
+    assert "WEF_" not in text and "Kanban" not in text
+
+
 def test_a_state_move_is_listed_with_before_after_who_and_day():
     text = report(busy_org())
     assert "#101 Wire the API: To Do → Doing (Ann Lee, Thu 22 Oct)" in text
@@ -454,10 +478,50 @@ def test_projects_and_work_items_link_to_azure_devops_and_a_name_with_a_space_is
     assert f"[#101]({ORG}/_workitems/edit/101)" in text
 
 
-def test_counts_are_not_linked_because_a_search_address_has_not_been_confirmed():
-    text = linked(busy_org())
-    assert "/issues/?jql" not in text and "_queries" not in text
-    assert "[3 work items]" not in text
+def queries(text):
+    """{the words of each count link: the query it opens}, read back from the addresses in the report."""
+    from urllib.parse import parse_qs, urlsplit
+
+    found = {}
+    for words, address in re.findall(r"\[([^\]]+)\]\((https?://[^)]*_queries/query/[^)]*)\)", text):
+        found[words] = (address, parse_qs(urlsplit(address).query)["wiql"][0])
+    return found
+
+
+def test_a_count_opens_a_query_for_exactly_the_work_items_it_counts():
+    found = queries(linked(busy_org()))
+    assert found["3 work items"][1].endswith("WHERE [System.TeamProject] = 'Proj A' ORDER BY [System.Id]")
+    assert "WHERE [System.Id] IN (102) ORDER BY" in found["1 to do"][1]
+    assert "WHERE [System.Id] IN (101) ORDER BY" in found["1 in progress"][1]
+    assert "WHERE [System.Id] IN (103) ORDER BY" in found["1 done"][1]
+    assert all(address.startswith(f"{ORG}/Proj%20A/_queries/query/?wiql=") for address, _ in found.values())
+    assert "[System.Title]" in found["1 done"][1] and "[System.AssignedTo]" in found["1 done"][1]  # the table shows the items, not only their numbers
+
+
+def test_the_query_is_encoded_so_that_no_bracket_space_or_comma_reaches_the_address_raw():
+    address = next(iter(queries(linked(busy_org())).values()))[0]
+    assert re.fullmatch(r"[A-Za-z0-9%_.~/:=?-]+", address)
+
+
+def test_a_list_of_more_work_items_than_the_limit_stays_plain_text_and_only_whole_numbers_are_linked():
+    from worklog.jira_activity import _AzureLinks
+
+    links = _AzureLinks(ORG, max_keys=2, default_project="Proj A")
+    assert links.issues("3 resolved", [1, 2, 3]) == "3 resolved"
+    assert links.issues("2 resolved", [1, 2]).startswith("[2 resolved](")
+    assert links.issues("2 resolved", ["12", "12"]).startswith("[2 resolved](") and "IN%20%2812%29" in links.issues("2 resolved", ["12", "12"])
+    assert links.issues("1 touched", ["1) OR (1=1"]) == "1 touched"  # nothing but a whole number is ever put into the query
+    assert links.issues("0 resolved", []) == "0 resolved"
+    assert _AzureLinks(ORG, max_keys=2).issues("2 resolved", [1, 2]) == "2 resolved"  # no project to open it in
+
+
+def test_a_project_name_with_an_apostrophe_cannot_break_out_of_the_query():
+    from urllib.parse import parse_qs, urlsplit
+
+    from worklog.jira_activity import _AzureLinks
+
+    address = _AzureLinks(ORG).status("9 work items", "O'Brien", None, 9).split("](")[1].rstrip(")")
+    assert "[System.TeamProject] = 'O''Brien'" in parse_qs(urlsplit(address).query)["wiql"][0]
 
 
 def test_every_link_stays_on_the_organisation():

@@ -306,19 +306,25 @@ class _Links:
             return text
         return self.search(text, f"key in ({','.join(wanted)}) ORDER BY key ASC")
 
-    def status(self, text: str, project: str, category: str | None, count: int) -> str:
+    def status(self, text: str, project: str, category: str | None, count: int, keys: Any = None) -> str:
         if not count:
             return text
         return self.search(text, f"project = {project}" + (f' AND statusCategory = "{category}"' if category else ""))
 
 
 class _AzureLinks(_Links):
-    """The same links for Azure DevOps: a project opens its page and a work item opens the item. A count is left as plain text, because a search address that opens
-    exactly the items a count names has not been confirmed against a real organisation."""
+    """The same links for Azure DevOps: a project opens its page, a work item opens the item, and a count opens a query for exactly the work items it counts.
 
-    def __init__(self, base_url: str, max_keys: int = MAX_LINK_KEYS) -> None:
+    The query address carries the query itself (`_queries/query/?wiql=...`), so nothing has to be saved in Azure DevOps first. A count is listed by work item
+    number, never by a looser filter that would show a different number, and a list of more than max_keys items stays plain text. The whole project, which is
+    not a list, opens a query on the project. Links only open pages; nothing is changed in Azure DevOps."""
+
+    COLUMNS = "[System.Id], [System.WorkItemType], [System.Title], [System.State], [System.AssignedTo]"
+
+    def __init__(self, base_url: str, max_keys: int = MAX_LINK_KEYS, default_project: str | None = None) -> None:
         self.base = base_url.rstrip("/")
         self.max_keys = max_keys
+        self.default_project = default_project
 
     def project(self, key: str) -> str:
         if key in ("", "?"):
@@ -328,11 +334,25 @@ class _AzureLinks(_Links):
     def issue(self, key: str) -> str:
         return f"[#{key}]({self.base}/_workitems/edit/{key})"
 
-    def issues(self, text: str, keys: Any) -> str:
-        return text
+    def _query(self, text: str, project: str, where: str) -> str:
+        wiql = f"SELECT {self.COLUMNS} FROM WorkItems WHERE {where} ORDER BY [System.Id]"
+        return f"[{text}]({self.base}/{quote(project, safe='')}/_queries/query/?wiql={quote(wiql, safe='')})"
 
-    def status(self, text: str, project: str, category: str | None, count: int) -> str:
-        return text
+    def _by_number(self, text: str, project: str | None, keys: Any) -> str:
+        numbers = sorted({int(k) for k in keys if str(k).isdigit()})  # only whole numbers ever reach the query
+        if not project or not numbers or len(numbers) > self.max_keys:
+            return text
+        return self._query(text, project, f"[System.Id] IN ({','.join(str(n) for n in numbers)})")
+
+    def issues(self, text: str, keys: Any) -> str:
+        return self._by_number(text, self.default_project, keys)
+
+    def status(self, text: str, project: str, category: str | None, count: int, keys: Any = None) -> str:
+        if not count:
+            return text
+        if category is None:
+            return self._query(text, project, "[System.TeamProject] = '" + project.replace("'", "''") + "'")
+        return text if keys is None else self._by_number(text, project, keys)
 
 
 def render_activity(
@@ -359,7 +379,7 @@ def render_activity(
     span = _day(summary.first_day) if summary.first_day == summary.last_day else f"{_day(summary.first_day)} to {_day(summary.last_day)}"
     includes_today = summary.first_day <= summary.today <= summary.last_day
     fl = summary.flavour
-    links = _AzureLinks(summary.base_url, max_link_keys) if fl.links == "azure_devops" else _Links(summary.host, max_link_keys)
+    links = _AzureLinks(summary.base_url, max_link_keys, summary.projects[0].key if summary.projects else None) if fl.links == "azure_devops" else _Links(summary.host, max_link_keys)
     lines = [
         f"**{fl.system} activity: {span}**",
         "",
@@ -423,7 +443,7 @@ def render_activity(
     for p in active:
         c = p.counts
         mix = ", ".join(
-            links.status(f"{c[cat]} {label}", p.key, cat, c[cat]) for cat, label in ((TO_DO, "to do"), (IN_PROGRESS, "in progress"), (DONE, "done"))
+            links.status(f"{c[cat]} {label}", p.key, cat, c[cat], [r.key for r in p.issues if r.category == cat]) for cat, label in ((TO_DO, "to do"), (IN_PROGRESS, "in progress"), (DONE, "done"))
         )
         title = links.project(p.key) if p.key == p.name else f"{links.project(p.key)}, {p.name}"
         lines.append(f"- **{title}**: {links.status(_plural(len(p.issues), fl.item), p.key, None, len(p.issues))} ({mix})")
