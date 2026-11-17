@@ -191,7 +191,17 @@ def _refresh(proposal: Proposal, refresher: Callable[[Proposal], object | None],
     payload = {**proposal.payload, "content": fresh.content}
     if fresh.incomplete is not None:
         payload["incomplete"] = fresh.incomplete
-    store.refresh_payload(proposal.id, payload=payload, source_refs=fresh.refs)
+    try:
+        store.refresh_payload(proposal.id, payload=payload, source_refs=fresh.refs)
+    except IllegalTransitionError:
+        # Someone else got there first while the source was being read: the worker sent it, another screen approved it, or the button was pressed twice.
+        # Say so and send nothing, rather than letting the page crash.
+        status = store.get(proposal.id).status
+        if status == APPLIED:
+            return ActionResult(proposal.id, REFUSED, "this report was already sent while you were reading it, so nothing more was sent")
+        if status == REJECTED:
+            return ActionResult(proposal.id, REFUSED, "this report was rejected while you were reading it, so nothing was sent")
+        return ActionResult(proposal.id, REFUSED, f"this report is now {status}, so it was not refreshed or sent")
     write_audit(db_path, actor=approver_id, action="proposal.refreshed", entity_id=proposal.id, details={"changed": fresh.changed})
     if fresh.changed:
         return ActionResult(proposal.id, REFRESHED, "Jira changed since this report was prepared. It has been updated; read it and approve again to send it.")

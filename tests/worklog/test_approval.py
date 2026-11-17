@@ -314,3 +314,35 @@ def test_a_rejected_report_drops_out_of_the_pending_list(tmp_path):
     assert cli(tmp_path, "list")[1].startswith(pid[:8])
     cli(tmp_path, "--as", "lead@example.invalid", "reject", pid[:8])
     assert cli(tmp_path, "list")[1] == "No pending reports."
+
+
+def test_a_report_sent_while_you_were_reading_it_is_refused_not_a_crash(db):
+    from worklog.refresh import Refresh
+
+    pid, publisher = propose(db)
+    store = ProposalStore(db)
+
+    def sent_meanwhile(proposal):
+        store.approve(proposal.id, approver_id="system:auto-approve")
+        store.apply(proposal.id)  # the worker (or another screen) sent it between the page loading and this re-read
+        return Refresh(changed=False, content="newer text", refs=[])
+
+    result = approval.approve_and_send(pid, approver_id="a@example.invalid", publisher=publisher, db_path=db, refresher=sent_meanwhile)
+    assert result.outcome == approval.REFUSED and "already sent" in result.detail
+    assert publisher.posts == []  # nothing was posted by this attempt
+    assert store.get(pid).status == APPLIED
+
+
+def test_a_report_rejected_while_you_were_reading_it_is_refused_not_a_crash(db):
+    from worklog.refresh import Refresh
+
+    pid, publisher = propose(db)
+    store = ProposalStore(db)
+
+    def rejected_meanwhile(proposal):
+        store.reject(proposal.id, approver_id="b@example.invalid")
+        return Refresh(changed=False, content="newer text", refs=[])
+
+    result = approval.approve_and_send(pid, approver_id="a@example.invalid", publisher=publisher, db_path=db, refresher=rejected_meanwhile)
+    assert result.outcome == approval.REFUSED and "rejected" in result.detail
+    assert publisher.posts == []
