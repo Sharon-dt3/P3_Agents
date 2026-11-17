@@ -19,4 +19,4 @@ schedule:
 publish:
   target_channel_id: "19:ID3C8qqqxb40IRhNJ3xvts2BWAgRac3SxYwm9XyBEGM1@thread.tacv2"   # Teams-agent-test, the channel V2 already posts to
   approvers: [SharonS@digitalt3.com, sharon.silva]
-  auto_approve_after_first: false
+  auto_approve_after_first: true
