@@ -7,8 +7,8 @@
   uv run python scripts/azure_devops_activity_report.py --project "Proj A" --project "Proj B"
 
 Needs AZURE_DEVOPS_ORG_URL (like https://dev.azure.com/dt3) and AZURE_DEVOPS_PAT in .env. The token needs Work Items: Read, and Project and Team: Read when no --project is
-given (to list the projects). NOT YET RUN against a real organisation: see the status note in src/worklog/azure_devops_activity.py. The report names real people, so it is
-saved under data/ (git-ignored).
+given (to list the projects). Run against the real proof-of-concept organisation on 2026-11-16 and 2026-11-17: see the status note in src/worklog/azure_devops_activity.py. The report names real
+people, so it is saved under data/ (git-ignored).
 """
 
 from __future__ import annotations

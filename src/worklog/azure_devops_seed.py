@@ -389,6 +389,10 @@ class Loader:
     def apply_edit(self, work_item_id: int, edit: Edit) -> None:
         fields = dict(edit.fields)
         fields["System.ChangedDate"] = _utc(edit.when)
+        if fields.get("System.State") == "Closed":
+            # The rules that fill in Closed Date are bypassed, and the report then falls back to the state-change date, which Azure DevOps sets to the
+            # moment of loading: every closed item would read "resolved today". Record when the work was closed.
+            fields["Microsoft.VSTS.Common.ClosedDate"] = _utc(edit.when)
         who = self._identity(edit.by)
         if who:
             fields["System.ChangedBy"] = who

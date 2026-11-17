@@ -232,6 +232,18 @@ def test_edits_are_made_as_the_assignee_at_their_past_time_and_never_in_the_futu
     assert all(e.when > as_of for e in load.edits_of(sprint_two_task.key))
 
 
+def test_closing_an_item_records_the_time_it_was_closed_not_the_time_of_loading(tmp_path: Path) -> None:
+    fake = FakeAzureDevOps()
+    load = build_plan(mini_plan(), TZ)
+    loader(tmp_path, fake).run(load, datetime(2026, 11, 20, 12, 0, tzinfo=TZ))
+    closing = [b for _, b in fake.writes("PATCH") if field_value(b, "System.State") == "Closed"]
+    others = [b for _, b in fake.writes("PATCH") if field_value(b, "System.State") != "Closed"]
+    assert closing and others
+    for body in closing:
+        assert field_value(body, "Microsoft.VSTS.Common.ClosedDate") == field_value(body, "System.ChangedDate")
+    assert all(field_value(body, "Microsoft.VSTS.Common.ClosedDate") is None for body in others)
+
+
 def test_a_sprint_that_exists_without_dates_gets_its_dates(tmp_path: Path) -> None:
     fake = FakeAzureDevOps()
     fake.iterations["Sprint 1"] = "guid-Sprint 1"
