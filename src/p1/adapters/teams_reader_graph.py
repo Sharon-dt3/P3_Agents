@@ -177,7 +177,9 @@ class GraphTeamsReader(TeamsReader):
     @staticmethod
     def _parse_message(item: dict, channel_id: str) -> TeamsMessage:
         from_user = (item.get("from") or {}).get("user") or {}
-        body = (item.get("body") or {}).get("content", "")
+        # Graph sends "content": null for some messages (live, 2026-11-20: one
+        # such message made every read of the channel fail for three days).
+        body = (item.get("body") or {}).get("content") or ""
         return TeamsMessage(
             id=item["id"],
             channel_id=channel_id,

@@ -164,3 +164,13 @@ def test_parse_message_flags_system_message():
     reader = _reader_with_transport(handler)
     page = reader.list_messages("c1")
     assert page.messages[0].is_system is True
+
+
+def test_a_message_with_null_body_content_is_read_as_empty_text():
+    """Live, 2026-11-20: Graph returned "content": null for one message, and
+    every read of the channel failed until it was fixed."""
+    from p1.adapters.teams_reader_graph import GraphTeamsReader
+
+    for item_body in ({"content": None}, None, {}):
+        item = {"id": "m1", "createdDateTime": "2026-11-20T18:00:00Z", "body": item_body}
+        assert GraphTeamsReader._parse_message(item, "c1").body == ""
