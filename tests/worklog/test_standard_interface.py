@@ -405,6 +405,40 @@ def test_a_single_job_still_needs_its_project_kind_and_date(tmp_path):
     assert code == 2 and "--once needs --project, --kind and --date" in text
 
 
+# ---- a report made long after its time is held for a person, as a catch-up holds it
+
+SIX_HOURS_LATE = datetime(2026, 10, 13, 18, 0, tzinfo=timezone.utc)  # 23:30 in Colombo: the 17:30 report is exactly 6 hours late
+MORE_THAN_SIX_HOURS_LATE = datetime(2026, 10, 13, 18, 15, tzinfo=timezone.utc)  # 23:45 in Colombo
+
+
+def test_a_report_made_up_to_six_hours_late_is_still_posted_by_a_project_that_posts_without_approval(tmp_path):
+    base_with_one_project(tmp_path, publish={"target_channel_id": "chan", "require_approval": False})
+
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "log-only", now=SIX_HOURS_LATE)
+
+    assert code == 0, text
+    assert (tmp_path / "data" / "logs" / "worklog_shadow.log").exists() and list_pending(tmp_path) == []
+
+
+def test_a_report_made_more_than_six_hours_late_waits_for_a_person_even_when_the_project_posts_without_approval(tmp_path):
+    base_with_one_project(tmp_path, publish={"target_channel_id": "chan", "require_approval": False})
+
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "log-only", now=MORE_THAN_SIX_HOURS_LATE)
+
+    assert code == 0, text
+    assert not (tmp_path / "data" / "logs" / "worklog_shadow.log").exists()  # nothing was posted
+    assert len(list_pending(tmp_path)) == 1  # it waits for a person
+
+
+def test_a_day_somebody_chose_is_taken_as_asked_and_not_held_for_being_old(tmp_path):
+    base_with_one_project(tmp_path, publish={"target_channel_id": "chan", "require_approval": False})
+
+    code, text = run(tmp_path, "--once", "--kind", "all", "--date", "2026-10-12", "--mode", "log-only")
+
+    assert code == 0, text
+    assert (tmp_path / "data" / "logs" / "worklog_shadow.log").exists() and list_pending(tmp_path) == []
+
+
 # ---- the health check the worker runs on a timer is part of a cycle
 
 
