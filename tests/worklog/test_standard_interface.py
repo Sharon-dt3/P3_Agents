@@ -2,7 +2,7 @@
 
   --mode log-only|live     one switch: log-only writes reports to the shadow file, live posts to Teams
   heartbeat                a file touched while the worker runs, removed when it stops
-  --once --kind all        a full cycle: every project's daily and weekly report, once, none limited
+  --once --kind all        a full cycle: the reports that are due by now, once, for every project; one not yet due waits
 
 Nothing here uses a live database, the live project files or real Teams: every test has its own
 temporary folder, and live mode posts to a stand-in for the Power Automate flow on 127.0.0.1.
@@ -23,7 +23,9 @@ from worklog.secrets import EnvSecretProvider
 from worklog.standard_interface import MODES, Heartbeat, publisher_for
 from worklog.testing import project_data
 
-NOW = datetime(2026, 10, 13, 12, 30, tzinfo=timezone.utc)  # Tuesday 18:00 in Colombo
+NOW = datetime(2026, 10, 13, 12, 30, tzinfo=timezone.utc)  # Tuesday 18:00 in Colombo: after the daily report (17:30), before the weekly one
+TUESDAY_MORNING = datetime(2026, 10, 13, 4, 30, tzinfo=timezone.utc)  # 10:00 in Colombo: nothing is due yet
+FRIDAY_EVENING = datetime(2026, 10, 16, 12, 30, tzinfo=timezone.utc)  # 18:00 in Colombo: after both the daily and the weekly report
 
 
 def entries_file(base, name="entries.json", project="p"):
@@ -46,9 +48,9 @@ def base_with_one_project(tmp_path, **overrides):
     return tmp_path
 
 
-def run(tmp_path, *args, block=False):
+def run(tmp_path, *args, block=False, now=NOW):
     out: list[str] = []
-    code = cli.main(list(args), secrets=EnvSecretProvider({}), base_dir=tmp_path, now_fn=lambda: NOW, block=block, print_fn=out.append)
+    code = cli.main(list(args), secrets=EnvSecretProvider({}), base_dir=tmp_path, now_fn=lambda: now, block=block, print_fn=out.append)
     return code, "\n".join(out)
 
 
@@ -99,7 +101,7 @@ def test_an_unknown_mode_is_refused(tmp_path):
 def test_log_only_writes_the_report_to_the_shadow_file_and_nothing_to_teams(tmp_path):
     base_with_one_project(tmp_path, publish={"target_channel_id": "chan", "require_approval": False})
 
-    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "log-only")
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "log-only")  # Tuesday 18:00: the daily report is due
 
     assert code == 0, text
     assert (tmp_path / "data" / "logs" / "worklog_shadow.log").exists()
@@ -198,26 +200,94 @@ def test_a_command_that_does_not_run_the_worker_leaves_no_heartbeat(tmp_path, ar
     assert not (tmp_path / "data" / "heartbeat").exists()
 
 
-# ---- the full cycle
+# ---- the full cycle: the reports that are due, never a half-day report
 
 
-def test_a_full_cycle_runs_the_daily_and_the_weekly_report_for_every_project(tmp_path):
+def two_projects(tmp_path):
     base_with_one_project(tmp_path)
     entries_file(tmp_path, "q.json", project="q")
     project_file(tmp_path, "q.yaml", project_id="q", sources=["mock"], mock={"entries": "q.json"})
 
-    code, text = run(tmp_path, "--once", "--kind", "all")
+
+def test_a_full_cycle_runs_the_daily_and_the_weekly_report_for_every_project_once_both_are_due(tmp_path):
+    two_projects(tmp_path)
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=FRIDAY_EVENING)
 
     assert code == 0, text
     for project in ("p", "q"):
         assert f"{project} daily" in text and f"{project} weekly" in text
-    assert "Full cycle: 4 of 4 reports ran." in text
+    assert "not_due" not in text
+    assert "Full cycle: 4 ran, 0 not due yet." in text
 
 
-def test_a_full_cycle_can_be_limited_to_one_project_and_one_day(tmp_path):
+def test_before_the_end_of_the_day_a_cycle_makes_no_report_at_all(tmp_path):
     base_with_one_project(tmp_path)
-    entries_file(tmp_path, "q.json", project="q")
-    project_file(tmp_path, "q.yaml", project_id="q", sources=["mock"], mock={"entries": "q.json"})
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=TUESDAY_MORNING)
+
+    assert code == 0, text
+    assert "not_due: p daily" in text and "17:30" in text
+    assert "not_due: p weekly" in text
+    assert "Full cycle: 0 ran, 2 not due yet." in text
+    assert not (tmp_path / "data" / "logs" / "worklog_shadow.log").exists()
+    assert list_pending(tmp_path) == []
+
+
+def test_midweek_after_the_daily_time_only_the_daily_report_is_made(tmp_path):
+    base_with_one_project(tmp_path)
+
+    code, text = run(tmp_path, "--once", "--kind", "all")  # Tuesday 18:00
+
+    assert code == 0, text
+    assert "awaiting_approval: p daily" in text
+    assert "not_due: p weekly" in text and "Fri" in text
+    assert "Full cycle: 1 ran, 1 not due yet." in text
+    assert len(list_pending(tmp_path)) == 1
+
+
+def test_a_report_is_due_at_its_exact_minute(tmp_path):
+    base_with_one_project(tmp_path)
+    at_half_past_five = datetime(2026, 10, 13, 12, 0, tzinfo=timezone.utc)  # 17:30 in Colombo
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=at_half_past_five)
+
+    assert code == 0, text
+    assert "awaiting_approval: p daily" in text
+
+
+def test_today_is_the_projects_own_today_not_the_clocks(tmp_path):
+    base_with_one_project(tmp_path)
+    just_after_midnight_in_colombo = datetime(2026, 10, 13, 20, 0, tzinfo=timezone.utc)  # still the 13th in UTC, 01:30 on the 14th there
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=just_after_midnight_in_colombo)
+
+    assert code == 0, text
+    assert "not_due: p daily for 2026-10-14" in text
+    assert list_pending(tmp_path) == []
+
+
+def test_a_day_in_the_future_and_today_before_its_time_are_not_due(tmp_path):
+    base_with_one_project(tmp_path)
+
+    _, tomorrow = run(tmp_path, "--once", "--kind", "all", "--date", "2026-10-14")
+    _, today_early = run(tmp_path, "--once", "--kind", "all", "--date", "2026-10-13", now=TUESDAY_MORNING)
+
+    assert "Full cycle: 0 ran, 2 not due yet." in tomorrow
+    assert "Full cycle: 0 ran, 2 not due yet." in today_early
+
+
+def test_a_project_that_cannot_start_is_reported_even_when_nothing_is_due(tmp_path):
+    project_file(tmp_path, "q.yaml", project_id="q", sources=["jira"], jira={"base_url": "https://j.example.invalid", "project_keys": ["Q"]})
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=TUESDAY_MORNING)
+
+    assert code == 1
+    assert "FAILED" in text and "JIRA_API_TOKEN" in text
+
+
+def test_a_full_cycle_can_be_limited_to_one_project_and_one_past_day(tmp_path):
+    two_projects(tmp_path)
 
     code, text = run(tmp_path, "--once", "--kind", "all", "--project", "q", "--date", "2026-10-12")
 
@@ -226,26 +296,30 @@ def test_a_full_cycle_can_be_limited_to_one_project_and_one_day(tmp_path):
     assert "for 2026-10-12" in text and "2026-10-13" not in text  # NOW is the 13th: the chosen day wins
 
 
+def list_pending(tmp_path):
+    from spine.approval.proposals import PENDING, ProposalStore
+
+    database = tmp_path / "data" / "worklog.db"
+    return ProposalStore(database).list_by_status(PENDING) if database.exists() else []
+
+
 def test_a_full_cycle_proposes_the_same_reports_the_schedule_would(tmp_path):
     base_with_one_project(tmp_path)
 
-    run(tmp_path, "--once", "--kind", "all")
+    run(tmp_path, "--once", "--kind", "all", now=FRIDAY_EVENING)
 
-    from spine.approval.proposals import PENDING, ProposalStore
-
-    kinds = sorted(proposal.payload.get("kind", proposal.type) for proposal in ProposalStore(tmp_path / "data" / "worklog.db").list_by_status(PENDING))
-    assert len(kinds) == 2  # one daily and one weekly, waiting for a person
+    assert len(list_pending(tmp_path)) == 2  # one daily and one weekly, waiting for a person
 
 
 def test_a_project_that_cannot_start_fails_the_cycle_and_the_others_still_run(tmp_path):
     base_with_one_project(tmp_path)
     project_file(tmp_path, "q.yaml", project_id="q", sources=["jira"], jira={"base_url": "https://j.example.invalid", "project_keys": ["Q"]})
 
-    code, text = run(tmp_path, "--once", "--kind", "all")
+    code, text = run(tmp_path, "--once", "--kind", "all", now=FRIDAY_EVENING)
 
     assert code == 1
     assert "FAILED" in text and "q daily" in text
-    assert "p daily" in text and "Full cycle: 2 of 4 reports ran. 2 failed" in text
+    assert "p daily" in text and "Full cycle: 2 ran, 0 not due yet. 2 failed" in text
 
 
 def test_a_full_cycle_with_an_unknown_project_is_refused(tmp_path):
@@ -305,7 +379,7 @@ def flow(monkeypatch):
 def test_live_mode_posts_the_daily_and_the_weekly_report_through_the_real_publisher(tmp_path, flow):
     base_with_one_project(tmp_path, publish={"target_channel_id": "chan-1", "require_approval": False})
 
-    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "live")
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "live", "--date", "2026-10-13")  # a day whose reports are both due
 
     assert code == 0, text
     assert [post["target"] for post in flow.posts] == ["chan-1", "chan-1"]
@@ -313,6 +387,31 @@ def test_live_mode_posts_the_daily_and_the_weekly_report_through_the_real_publis
     assert "Ann" in daily and "8h of 8h" in daily
     assert weekly != daily
     assert not (tmp_path / "data" / "logs" / "worklog_shadow.log").exists()
+
+
+def test_a_live_cycle_before_the_end_of_the_day_posts_nothing_and_leaves_the_real_report_for_the_evening(tmp_path, flow):
+    base_with_one_project(tmp_path, publish={"target_channel_id": "chan-1", "require_approval": False})
+
+    run(tmp_path, "--once", "--kind", "all", "--mode", "live", now=TUESDAY_MORNING)
+    assert flow.posts == []
+
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "live")  # Tuesday 18:00
+
+    assert code == 0, text
+    (daily,) = (post["content"] for post in flow.posts)  # the weekly report is not due on a Tuesday
+    assert "Ann" in daily and "8h of 8h" in daily
+
+
+def test_a_second_live_cycle_posts_nothing_new_because_each_days_report_is_made_once(tmp_path, flow):
+    base_with_one_project(tmp_path, publish={"target_channel_id": "chan-1", "require_approval": False})
+    run(tmp_path, "--once", "--kind", "all", "--mode", "live")
+    assert len(flow.posts) == 1
+
+    code, text = run(tmp_path, "--once", "--kind", "all", "--mode", "live")
+
+    assert code == 0, text
+    assert "already_published: p daily" in text
+    assert len(flow.posts) == 1
 
 
 def test_live_mode_without_a_flow_address_stops_and_posts_nothing(tmp_path, monkeypatch):

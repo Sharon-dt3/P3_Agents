@@ -3,8 +3,9 @@
   --check                          load every project, build its sources, print what would run, and exit. Reads no records and posts nothing.
   --once --project P --kind K --date D
                                    run one daily or weekly job now, print the result and the report. In shadow mode (the default) nothing is posted.
-  --once --kind all                a full cycle (DEB's "run once"): the daily and the weekly report of every project, once, none left out.
-                                   --project limits it to one project and --date picks the day; without --date it is today in each project's timezone.
+  --once --kind all                a full cycle (DEB's "run once"): the daily and the weekly report of every project that are due by now, once.
+                                   A report whose time has not come waits, so no half-day report is made. --project limits it to one project and
+                                   --date picks the day; without --date it is today in each project's timezone.
   --health                         look for problems (a run that failed or never happened, a report nobody decided on), announce new ones, and exit.
                                    Needs no credentials and reads no records, so it can run from another machine against the same database.
                                    Exits 1 while any problem is open, so a scheduler can flag it.
@@ -213,7 +214,8 @@ def _cycle(worker: Worker, args: argparse.Namespace, print_fn: Callable[[str], N
         mark = "FAILED " if result.status == job.FAILED else ""
         print_fn(f"{mark}{result.status}: {project_id} {kind} for {result.day}: {result.detail}" + (f" (proposal {result.proposal_id})" if result.proposal_id else ""))
     failed = sum(result.status == job.FAILED for _, _, result in results)
-    print_fn(f"Full cycle: {len(results) - failed} of {len(results)} reports ran." + (f" {failed} failed (see above)." if failed else ""))
+    waiting = sum(result.status == job.NOT_DUE for _, _, result in results)
+    print_fn(f"Full cycle: {len(results) - failed - waiting} ran, {waiting} not due yet." + (f" {failed} failed (see above)." if failed else ""))
     return 1 if failed else 0
 
 
