@@ -183,11 +183,11 @@ class Worker:
             self._alert_store.record_failure(job_id(project_id, kind), self.scheduled_for(config, kind, day), result.detail, self._now())
         return result
 
-    def fire(self, project_id: str, kind: str) -> JobResult:
+    def fire(self, project_id: str, kind: str, *, allow_auto_approve: bool = True) -> JobResult:
         """What the scheduler calls at the project's time: today in the project's own timezone."""
         config = self._runtimes[project_id].config
         today = self._now().astimezone(ZoneInfo(config.timezone)).date()
-        result = self.execute(project_id, kind, today - timedelta(days=config.day_offset))
+        result = self.execute(project_id, kind, today - timedelta(days=config.day_offset), allow_auto_approve=allow_auto_approve)
         if result.status == job.FAILED:
             self.check_health()  # a failure is announced now, not at the next scheduled check
         return result
@@ -206,14 +206,17 @@ class Worker:
             runtime = self._runtimes[project_id]
             for kind in (DAILY, WEEKLY):
                 waiting = self._waiting_until(runtime.config, kind, day, now) if runtime.source is not None else None
-                results.append((project_id, kind, self._cycle_result(project_id, kind, day, waiting)))
+                results.append((project_id, kind, self._cycle_result(project_id, kind, day, waiting, now)))
         return results
 
-    def _cycle_result(self, project_id: str, kind: str, day: date | None, waiting: str | None) -> JobResult:
+    def _cycle_result(self, project_id: str, kind: str, day: date | None, waiting: str | None, now: datetime) -> JobResult:
+        config = self._runtimes[project_id].config
         if waiting is not None:
-            shown = day or self._today(self._runtimes[project_id].config)
-            return JobResult(project_id, shown.isoformat(), job.NOT_DUE, waiting)
-        return self.fire(project_id, kind) if day is None else self.execute(project_id, kind, day)
+            return JobResult(project_id, (day or self._today(config)).isoformat(), job.NOT_DUE, waiting)
+        if day is not None:
+            return self.execute(project_id, kind, day)  # a day somebody chose is taken as asked
+        late_hours = (now - self.scheduled_for(config, kind, self._today(config))).total_seconds() / 3600
+        return self.fire(project_id, kind, allow_auto_approve=late_hours <= HOLD_AFTER_HOURS)  # as a catch-up holds a late report for a person
 
     def _today(self, config: ProjectConfig) -> date:
         """The day the scheduler is reporting on right now: today in the project's timezone, less its offset."""
