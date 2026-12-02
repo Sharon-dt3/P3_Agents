@@ -192,6 +192,44 @@ class Worker:
             self.check_health()  # a failure is announced now, not at the next scheduled check
         return result
 
+    def project_ids(self) -> list[str]:
+        return list(self._runtimes)
+
+    def run_cycle(self, project_ids: list[str] | None = None, day: date | None = None) -> list[tuple[str, str, JobResult]]:
+        """A full cycle (DEB's "run once"): the daily and the weekly report of each project, once, for what is due by now.
+        Without a day it is what the scheduler would have run today in each project's own timezone. A report whose
+        time has not come waits, so a cycle never makes a half-day report that would take the real one's place. Each
+        report keeps its own rules (approval, a non-working day), so a cycle never does more than the schedule."""
+        now = self._now()
+        results = []
+        for project_id in project_ids or self.project_ids():
+            runtime = self._runtimes[project_id]
+            for kind in (DAILY, WEEKLY):
+                waiting = self._waiting_until(runtime.config, kind, day, now) if runtime.source is not None else None
+                results.append((project_id, kind, self._cycle_result(project_id, kind, day, waiting)))
+        return results
+
+    def _cycle_result(self, project_id: str, kind: str, day: date | None, waiting: str | None) -> JobResult:
+        if waiting is not None:
+            shown = day or self._today(self._runtimes[project_id].config)
+            return JobResult(project_id, shown.isoformat(), job.NOT_DUE, waiting)
+        return self.fire(project_id, kind) if day is None else self.execute(project_id, kind, day)
+
+    def _today(self, config: ProjectConfig) -> date:
+        """The day the scheduler is reporting on right now: today in the project's timezone, less its offset."""
+        return self._now().astimezone(ZoneInfo(config.timezone)).date() - timedelta(days=config.day_offset)
+
+    def _waiting_until(self, config: ProjectConfig, kind: str, day: date | None, now: datetime) -> str | None:
+        """Why a report is not due, or None when it is. Without a chosen day the weekly report also waits for its own
+        day, as the schedule does; a day someone chose is taken as asked, as long as its time has come."""
+        target = day or self._today(config)
+        if day is None and kind == WEEKLY and WEEKDAY_NAMES[(target + timedelta(days=config.day_offset)).weekday()] != config.weekly_report_day:
+            return f"not due until {config.weekly_report_day} {config.weekly_report_time} ({config.timezone})"
+        due = self.scheduled_for(config, kind, target)
+        if due > now:
+            return f"not due until {due:%a %H:%M} ({config.timezone})"
+        return None
+
     def _latest_due(self, config: ProjectConfig, kind: str, now: datetime, floor: datetime) -> tuple[date, datetime] | None:
         zone = ZoneInfo(config.timezone)
         day = now.astimezone(zone).date()
