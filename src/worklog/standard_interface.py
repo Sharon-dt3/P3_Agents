@@ -2,7 +2,7 @@
 
 Neither changes what the worker does. `--mode` names the publisher choice the worker already has
 (`--publisher shadow|teams`) in the words DEB uses for every agent, and the heartbeat is a small
-file the worker touches while it runs, so a console can tell a running worker from a stopped one.
+file the worker touches while its scheduler is working, so a console can tell a working worker from a stopped one.
 """
 
 from __future__ import annotations
@@ -41,6 +41,15 @@ def apply_mode(mode: str | None) -> None:
     mode, or `log-only`, the environment is left as it is, because the shadow publisher posts nothing."""
     if mode == "live":
         os.environ[_PUBLISHER_ENVIRONMENT[0]] = _PUBLISHER_ENVIRONMENT[1]
+
+
+def scheduler_is_working(scheduler: object) -> bool:
+    """True while the scheduler is running and, where it can be seen, its thread is alive. The heartbeat is
+    written only then: it vouches for the scheduler, not just for a program that is still waiting."""
+    if not getattr(scheduler, "running", False):
+        return False
+    thread = getattr(scheduler, "_thread", None)
+    return thread is None or thread.is_alive()
 
 
 class Heartbeat:

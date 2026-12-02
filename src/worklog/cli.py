@@ -47,6 +47,7 @@ from worklog.standard_interface import (
     Heartbeat,
     apply_mode,
     publisher_for,
+    scheduler_is_working,
 )
 from worklog.wiring import load_projects, try_build_sources
 
@@ -189,7 +190,8 @@ def main(
     try:
         while True:
             time_module.sleep(HEARTBEAT_SECONDS)
-            heartbeat.beat()
+            if scheduler_is_working(scheduler):
+                heartbeat.beat()
     except KeyboardInterrupt:
         print_fn("Stopping.")
     finally:
@@ -199,7 +201,7 @@ def main(
 
 
 def _cycle(worker: Worker, args: argparse.Namespace, print_fn: Callable[[str], None]) -> int:
-    """`--once --kind all`: every report the schedule would make, once, and a line for each."""
+    """`--once --kind all`: every report the schedule would make, once, and a line for each; then the health check the worker runs on a timer."""
     known = worker.project_ids()
     if args.project and args.project not in known:
         print_fn(f"No project {args.project!r}; the projects are {', '.join(sorted(known))}.")
@@ -213,6 +215,10 @@ def _cycle(worker: Worker, args: argparse.Namespace, print_fn: Callable[[str], N
     for project_id, kind, result in results:
         mark = "FAILED " if result.status == job.FAILED else ""
         print_fn(f"{mark}{result.status}: {project_id} {kind} for {result.day}: {result.detail}" + (f" (proposal {result.proposal_id})" if result.proposal_id else ""))
+    announced = worker.check_health()  # the worker also does this on a timer: problems not announced before
+    for outcome in announced:
+        print_fn(_describe(outcome))
+    print_fn(f"Health check: {len(announced)} new problem(s) announced." if announced else "Health check: no new problems.")
     failed = sum(result.status == job.FAILED for _, _, result in results)
     waiting = sum(result.status == job.NOT_DUE for _, _, result in results)
     print_fn(f"Full cycle: {len(results) - failed - waiting} ran, {waiting} not due yet." + (f" {failed} failed (see above)." if failed else ""))

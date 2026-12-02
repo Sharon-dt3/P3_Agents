@@ -20,7 +20,12 @@ import yaml
 
 from worklog import cli
 from worklog.secrets import EnvSecretProvider
-from worklog.standard_interface import MODES, Heartbeat, publisher_for
+from worklog.standard_interface import (
+    MODES,
+    Heartbeat,
+    publisher_for,
+    scheduler_is_working,
+)
 from worklog.testing import project_data
 
 NOW = datetime(2026, 10, 13, 12, 30, tzinfo=timezone.utc)  # Tuesday 18:00 in Colombo: after the daily report (17:30), before the weekly one
@@ -191,6 +196,68 @@ def test_the_heartbeat_file_can_be_moved(tmp_path, monkeypatch):
     assert seen == [True]
 
 
+class _Thread:
+    def __init__(self, alive: bool) -> None:
+        self._alive = alive
+
+    def is_alive(self) -> bool:
+        return self._alive
+
+
+class _Scheduler:
+    def __init__(self, running: bool, thread=None) -> None:
+        self.running = running
+        if thread is not None:
+            self._thread = thread
+
+
+def test_a_scheduler_is_working_only_while_it_is_running_with_a_live_thread():
+    assert scheduler_is_working(_Scheduler(True, _Thread(True)))
+    assert not scheduler_is_working(_Scheduler(False, _Thread(True)))
+    assert not scheduler_is_working(_Scheduler(True, _Thread(False)))
+
+
+def test_a_scheduler_without_a_thread_to_look_at_counts_as_working_while_it_runs():
+    assert scheduler_is_working(_Scheduler(True))
+    assert not scheduler_is_working(_Scheduler(False))
+
+
+def test_a_real_scheduler_is_working_after_start_and_not_after_shutdown():
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    scheduler = BackgroundScheduler()
+    assert not scheduler_is_working(scheduler)
+    scheduler.start()
+    try:
+        assert scheduler_is_working(scheduler)
+    finally:
+        scheduler.shutdown(wait=True)
+    assert not scheduler_is_working(scheduler)
+
+
+def test_the_heartbeat_stops_when_the_scheduler_stops_working(tmp_path, monkeypatch):
+    base_with_one_project(tmp_path)
+    beat = tmp_path / "data" / "heartbeat" / "worker.beat"
+    state = {"sleeps": 0, "working": True}
+    after_stopping: list[bool] = []
+
+    def pause(_seconds: float) -> None:
+        state["sleeps"] += 1
+        if state["sleeps"] == 1:
+            beat.unlink()
+            state["working"] = False  # the scheduler has died inside a program that is still alive
+            return
+        after_stopping.append(beat.exists())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time_module, "sleep", pause)
+    monkeypatch.setattr(cli, "scheduler_is_working", lambda _scheduler: state["working"])
+
+    run(tmp_path, block=True)
+
+    assert after_stopping == [False]
+
+
 @pytest.mark.parametrize("args", [("--check",), ("--health",), ("--once", "--kind", "all")])
 def test_a_command_that_does_not_run_the_worker_leaves_no_heartbeat(tmp_path, args):
     base_with_one_project(tmp_path)
@@ -336,6 +403,33 @@ def test_a_single_job_still_needs_its_project_kind_and_date(tmp_path):
     code, text = run(tmp_path, "--once", "--kind", "daily")
 
     assert code == 2 and "--once needs --project, --kind and --date" in text
+
+
+# ---- the health check the worker runs on a timer is part of a cycle
+
+
+def test_a_healthy_cycle_ends_with_a_health_check_that_finds_nothing(tmp_path):
+    base_with_one_project(tmp_path)
+
+    code, text = run(tmp_path, "--once", "--kind", "all", now=FRIDAY_EVENING)
+
+    assert code == 0, text
+    assert "Health check: no new problems." in text
+    assert text.rstrip().splitlines()[-1].startswith("Full cycle:")  # the count stays last
+
+
+def test_a_problem_found_by_the_health_check_is_announced_and_printed_but_does_not_fail_the_cycle(tmp_path, monkeypatch):
+    from worklog import alerts, runner
+
+    base = base_with_one_project(tmp_path)
+    stuck = alerts.Alert("waiting:abc", alerts.WAITING, "p", "**Work-record agent: a daily report for p is waiting for approval**\nold news")
+    announced = alerts.Outcome(stuck, logged=True, posted=None, note="")
+    monkeypatch.setattr(runner.Worker, "check_health", lambda self, now=None: [announced])
+
+    code, text = run(base, "--once", "--kind", "all", now=FRIDAY_EVENING)
+
+    assert code == 0, text  # an alert is an announcement, not a failure of the cycle
+    assert "ALERT waiting_for_approval p:" in text and "Health check: 1 new problem(s) announced." in text
 
 
 # ---- live mode, end to end, to a stand-in flow
