@@ -3,12 +3,15 @@
   --check                          load every project, build its sources, print what would run, and exit. Reads no records and posts nothing.
   --once --project P --kind K --date D
                                    run one daily or weekly job now, print the result and the report. In shadow mode (the default) nothing is posted.
+  --once --kind all                a full cycle (DEB's "run once"): the daily and the weekly report of every project, once, none left out.
+                                   --project limits it to one project and --date picks the day; without --date it is today in each project's timezone.
   --health                         look for problems (a run that failed or never happened, a report nobody decided on), announce new ones, and exit.
                                    Needs no credentials and reads no records, so it can run from another machine against the same database.
                                    Exits 1 while any problem is open, so a scheduler can flag it.
   (neither)                        make up missed runs, then run the scheduler until stopped. Problems are announced as they are found.
 
 The publisher is `shadow` unless asked otherwise: reports are written to a local file and nothing leaves the machine.
+--mode log-only|live is the one switch DEB uses: log-only is shadow, live is teams. The older --publisher still works.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from pathlib import Path
 from spine.approval.proposals import ProposalStore
 
 from p1.storage.db import init_db
+from worklog import job
 from worklog.alerts import AlertDelivery, AlertStore, Outcome
 from worklog.publishers import SHADOW, TEAMS, build_publisher
 from worklog.runner import (
@@ -35,7 +39,17 @@ from worklog.runner import (
     Worker,
 )
 from worklog.secrets import EnvSecretProvider, SecretProvider
+from worklog.standard_interface import (
+    DEFAULT_HEARTBEAT_FILE,
+    HEARTBEAT_SECONDS,
+    MODES,
+    Heartbeat,
+    apply_mode,
+    publisher_for,
+)
 from worklog.wiring import load_projects, try_build_sources
+
+ALL = "all"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -43,7 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--projects-dir", default="config/projects", help="the folder of project files")
     parser.add_argument("--only", action="append", default=None, metavar="PROJECT_ID", help="run only this project (repeat for several); the others in the folder are left alone")
     parser.add_argument("--db", default="data/worklog.db", help="the database for proposals and the run ledger")
-    parser.add_argument("--publisher", choices=[SHADOW, TEAMS], default=SHADOW, help="shadow writes to a file; teams uses P1's Teams publisher")
+    parser.add_argument("--publisher", choices=[SHADOW, TEAMS], default=None, help="shadow writes to a file (the default); teams uses P1's Teams publisher")
+    parser.add_argument("--mode", choices=sorted(MODES), help="log-only (nothing reaches Teams) or live; the one switch DEB uses. live means --publisher teams")
+    parser.add_argument("--heartbeat-file", default=DEFAULT_HEARTBEAT_FILE, help="touched while the worker runs, removed when it stops")
     parser.add_argument("--shadow-file", default="data/logs/worklog_shadow.log")
     parser.add_argument("--alert-file", default="data/logs/worklog_alerts.log", help="every alert is written here; with --publisher teams it is also posted to the project's alerts channel")
     parser.add_argument("--catch-up-hours", type=float, default=DEFAULT_CATCH_UP_HOURS)
@@ -53,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--once", action="store_true", help="run one job now")
     mode.add_argument("--health", action="store_true", help="check for problems, announce the new ones, and exit")
     parser.add_argument("--project", help="with --once: the project id")
-    parser.add_argument("--kind", choices=[DAILY, WEEKLY], help="with --once: daily or weekly")
+    parser.add_argument("--kind", choices=[DAILY, WEEKLY, ALL], help="with --once: daily, weekly, or all (a full cycle)")
     parser.add_argument("--date", help="with --once: the day to report on, like 2026-10-12 (the last day, for weekly)")
     return parser
 
@@ -68,6 +84,12 @@ def main(
     print_fn: Callable[[str], None] = print,
 ) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        args.publisher = publisher_for(args.mode, args.publisher)
+    except ValueError as exc:
+        print_fn(str(exc))
+        return 2
+    apply_mode(args.mode)
     base = Path(base_dir) if base_dir else Path.cwd()
     secrets = secrets or EnvSecretProvider()
 
@@ -115,6 +137,8 @@ def main(
         runtimes, publisher=publisher, db_path=db_path, ledger=ledger, catch_up_hours=args.catch_up_hours, now_fn=now_fn, alert_delivery=delivery
     )
 
+    if args.once and args.kind == ALL:
+        return _cycle(worker, args, print_fn)
     if args.once:
         if not (args.project and args.kind and args.date):
             print_fn("--once needs --project, --kind and --date.")
@@ -152,20 +176,45 @@ def main(
     for outcome in worker.check_health():
         print_fn(_describe(outcome))
     print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to the alerts channel of each project that has one" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
+    heartbeat = Heartbeat(base / args.heartbeat_file)
     scheduler = worker.scheduler()
     scheduler.start()
+    heartbeat.beat()
     print_fn("Worker running. Ctrl-C to stop.")
     if not block:
         scheduler.shutdown(wait=False)
+        heartbeat.remove()
         return 0
     try:
         while True:
-            time_module.sleep(3600)
+            time_module.sleep(HEARTBEAT_SECONDS)
+            heartbeat.beat()
     except KeyboardInterrupt:
         print_fn("Stopping.")
     finally:
         scheduler.shutdown(wait=False)
+        heartbeat.remove()
     return 0
+
+
+def _cycle(worker: Worker, args: argparse.Namespace, print_fn: Callable[[str], None]) -> int:
+    """`--once --kind all`: every report the schedule would make, once, and a line for each."""
+    known = worker.project_ids()
+    if args.project and args.project not in known:
+        print_fn(f"No project {args.project!r}; the projects are {', '.join(sorted(known))}.")
+        return 2
+    try:
+        day = date.fromisoformat(args.date) if args.date else None
+    except ValueError:
+        print_fn(f"--date must look like 2026-10-12, got {args.date!r}.")
+        return 2
+    results = worker.run_cycle([args.project] if args.project else None, day)
+    for project_id, kind, result in results:
+        mark = "FAILED " if result.status == job.FAILED else ""
+        print_fn(f"{mark}{result.status}: {project_id} {kind} for {result.day}: {result.detail}" + (f" (proposal {result.proposal_id})" if result.proposal_id else ""))
+    failed = sum(result.status == job.FAILED for _, _, result in results)
+    print_fn(f"Full cycle: {len(results) - failed} of {len(results)} reports ran." + (f" {failed} failed (see above)." if failed else ""))
+    return 1 if failed else 0
 
 
 def _describe(outcome: Outcome) -> str:

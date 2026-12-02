@@ -187,6 +187,20 @@ class Worker:
             self.check_health()  # a failure is announced now, not at the next scheduled check
         return result
 
+    def project_ids(self) -> list[str]:
+        return list(self._runtimes)
+
+    def run_cycle(self, project_ids: list[str] | None = None, day: date | None = None) -> list[tuple[str, str, JobResult]]:
+        """A full cycle (DEB's "run once"): the daily and the weekly report of each project, once, none left out.
+        Without a day it is what the scheduler would run now, today in each project's own timezone. Each report
+        keeps its own rules (approval, a non-working day), so a cycle never does more than the schedule would."""
+        results = []
+        for project_id in project_ids or self.project_ids():
+            for kind in (DAILY, WEEKLY):
+                result = self.fire(project_id, kind) if day is None else self.execute(project_id, kind, day)
+                results.append((project_id, kind, result))
+        return results
+
     def _latest_due(self, config: ProjectConfig, kind: str, now: datetime, floor: datetime) -> tuple[date, datetime] | None:
         zone = ZoneInfo(config.timezone)
         day = now.astimezone(zone).date()
