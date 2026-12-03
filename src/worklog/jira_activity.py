@@ -86,9 +86,9 @@ class ProjectActivity:
 
 @dataclass(frozen=True)
 class Flavour:
-    """How the report talks about its system. The default is Jira; the Azure DevOps activity report uses the same report with its own words and links."""
+    """How the report talks about its tracker. The default is Jira; the Azure DevOps activity report uses the same report with its own words and links."""
 
-    system: str = "Jira"
+    tracker: str = "Jira"  # the name of the issue-tracking system the report is about (not a model's system prompt)
     item: str = "issue"  # what one thing in the system is called
     links: str = "jira"  # which kind of address the report's links are: jira, or azure_devops
     effort_note: str = ""  # said under the effort headings: how this system's hours were arrived at
@@ -381,11 +381,11 @@ def render_activity(
     fl = summary.flavour
     links = _AzureLinks(summary.base_url, max_link_keys, summary.projects[0].key if summary.projects else None) if fl.links == "azure_devops" else _Links(summary.host, max_link_keys)
     lines = [
-        f"**{fl.system} activity: {span}**",
+        f"**{fl.tracker} activity: {span}**",
         "",
         (
             f"Read from {summary.host} at {local(summary.as_of):%H:%M} ({summary.timezone}){', today included' if includes_today else ''}. "
-            f"This is what the {fl.system} account used can see: {_plural(len(summary.projects), 'project')}. "
+            f"This is what the {fl.tracker} account used can see: {_plural(len(summary.projects), 'project')}. "
             f"It shows who changed what and the status each {fl.item} is in; it does not measure how finished anything is."
         ),
     ]
@@ -419,7 +419,7 @@ def render_activity(
                     commented_on[who].add(issue)
         people = sorted(set(by_person) | set(comments), key=lambda n: (-len(by_person.get(n, [])), n))
         if not people:
-            lines.append(f"- No changes or comments in {fl.system} today.")
+            lines.append(f"- No changes or comments in {fl.tracker} today.")
         for name in people:
             changes = by_person.get(name, [])
             issues = {c.issue_key for c in changes}
@@ -505,13 +505,13 @@ def render_activity(
     days = _expected_days(summary, working_days, non_working_dates)
     expected = days * expected_minutes
     people = sorted({n for (n, _) in activity} | {n for (n, _), m in logged.items() if m})
-    lines += ["", f"## Effort logged in {fl.system}, against the day"]
+    lines += ["", f"## Effort logged in {fl.tracker}, against the day"]
     lines.append(
-        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in {fl.system} is counted here."
+        f"Expected: {_hours(expected_minutes)} a day for {_plural(days, 'working day')} ({_hours(expected)}). Only time logged in {fl.tracker} is counted here."
         + (f" {fl.effort_note}" if fl.effort_note else "")
     )
     if not people:
-        lines.append(f"- Nobody was active in {fl.system}, and nobody logged time.")
+        lines.append(f"- Nobody was active in {fl.tracker}, and nobody logged time.")
     rows = []
     for name in people:
         total = sum(m for (n, _), m in logged.items() if n == name)
@@ -534,7 +534,7 @@ def render_activity(
         lines.append(f"- **{name}**: {_hours(total) if total else '0m'} logged of {_hours(expected)} expected{gap}{detail}")
 
     # ---- time logged
-    lines += ["", f"## Time logged in {fl.system}"]
+    lines += ["", f"## Time logged in {fl.tracker}"]
     if not summary.time_entries:
         lines.append("- Nobody logged time in this period.")
         last = summary.last_time_logged

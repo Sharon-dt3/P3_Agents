@@ -56,7 +56,7 @@ from worklog.sources.azure_devops import (
 from worklog.sources.base import SourceError
 
 AZURE_DEVOPS = Flavour(
-    system="Azure DevOps",
+    tracker="Azure DevOps",
     item="work item",
     links="azure_devops",
     effort_note=(
