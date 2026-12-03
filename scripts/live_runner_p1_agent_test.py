@@ -60,6 +60,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import threading
@@ -86,6 +87,7 @@ from p1.adapters.teams_reader_graph import GraphTeamsReader
 from p1.config.loader import ChannelConfigStore
 from p1.detection.pipeline import classify_and_persist
 from p1.escalations.escalation_job import run_escalation_job
+from p1.full_cycle import run_once
 from p1.governance.scope_gate import ScopedTeamsReader
 from p1.ingestion.sync import sync_channel, sync_channel_replies
 from p1.llm.gateway import LLMGateway
@@ -94,12 +96,21 @@ from p1.publishing.catchup import run_missed_publishing
 from p1.publishing.daily_job import run_daily_digest_job
 from p1.publishing.scheduler import add_weekly_rollup_jobs, build_scheduler
 from p1.publishing.weekly_job import run_weekly_rollup_job
+from p1.standard_interface import (
+    add_arguments,
+    apply_mode,
+    heartbeat_for,
+    live_mode_problem,
+    serve,
+)
 from p1.storage.db import get_connection, init_db
 from p1.storage.messages_repo import MessageStore
 from p1.storage.sync_state import SyncStateStore
 
 LIVE_DB_PATH = "data/p1_live.db"
 CHANNEL_ID = "19:ZVl0BYQCKWi4_oXsG_tuu3F4p5HsgQGobGhAMiZD_ro1@thread.tacv2"  # p1-agent-test
+
+RUNNER = "p1-agent-test"  # names this runner's heartbeat file for DEB
 
 INGEST_POLL_MINUTES = int(os.environ.get("INGEST_POLL_MINUTES", "5"))
 
@@ -225,6 +236,13 @@ def _ingest_and_classify(*, tenant_id: str, client_id: str, team_id: str, gatewa
         noise_count = sum(1 for o in outcomes if o.label == "noise")
         _log(f"[classify] {len(outcomes)} message(s) evaluated: {len(outcomes) - noise_count} signal, {noise_count} noise")
 
+
+
+def _pull_and_mirror(*, tenant_id: str, client_id: str, team_id: str, gateway, db_path: str) -> None:
+    """What one ingest tick does, for a full cycle: pull and classify (raising if that fails, so the cycle
+    reports it), then refresh the Supabase mirror (which never raises)."""
+    _ingest_and_classify(tenant_id=tenant_id, client_id=client_id, team_id=team_id, gateway=gateway, db_path=db_path)
+    _sync_supabase_mirror(db_path)
 
 
 def _poll_ingest(*, tenant_id: str, client_id: str, team_id: str, gateway, db_path: str) -> None:
@@ -391,7 +409,16 @@ def _run_weekly_rollup(**kwargs) -> None:
     _run_with_retries("weekly", run_weekly_rollup_job, kwargs)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="The live runner for one channel: ingest, digests, nudges.")
+    add_arguments(parser)
+    args = parser.parse_args(argv)
+    problem = live_mode_problem(args.mode)
+    if problem:
+        print(problem)
+        return 2
+    apply_mode(args.mode)
+
     tenant_id = os.environ.get("AZURE_TENANT_ID")
     client_id = os.environ.get("AZURE_CLIENT_ID")
     team_id = os.environ.get("GRAPH_TEAM_ID")
@@ -404,6 +431,15 @@ def main() -> int:
     config = ChannelConfigStore().get_channel_config(CHANNEL_ID)
     gateway = LLMGateway()
     publisher = get_teams_publisher()
+
+    if args.once:  # DEB's run once: one full cycle, no scheduler, and no sign-in prompt
+        return run_once(
+            config, gateway, publisher, db_path=LIVE_DB_PATH, log=_log,
+            ingest=lambda: _pull_and_mirror(
+                tenant_id=tenant_id, client_id=client_id, team_id=team_id, gateway=gateway, db_path=LIVE_DB_PATH,
+            ),
+            live_config=lambda: ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=LIVE_DB_PATH),
+        )
 
     _log(f"Starting live runner for {config.display_name} ({CHANNEL_ID})")
     _log(f"  ingest poll: every {INGEST_POLL_MINUTES} min")
@@ -478,12 +514,7 @@ def main() -> int:
 
     scheduler.start()
     _log("Scheduler started. Ctrl+C to stop.")
-    try:
-        while True:
-            time.sleep(60)
-    except KeyboardInterrupt:
-        _log("Stopping...")
-        scheduler.shutdown()
+    serve(scheduler, heartbeat_for(RUNNER, args.heartbeat_file), log=_log)
     return 0
 
 
