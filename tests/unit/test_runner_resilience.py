@@ -201,3 +201,31 @@ def test_the_poll_tick_reports_an_auth_problem_as_skipped(monkeypatch, logs):
     monkeypatch.setattr(runner, "_ingest_and_classify", denied)
     runner._poll_ingest(tenant_id="t", client_id="c", team_id="x", gateway=None, db_path="db")
     assert any("[ingest] SKIPPED" in line for line in logs.lines)
+
+
+def test_a_damaged_sign_in_cache_stops_startup_cleanly_instead_of_crashing(monkeypatch, logs, tmp_path):
+    """On 24 Nov 2026 the cache was left with a stray character. A runner restarted then would have died with a
+    bare JSON error that neither startup branch caught. It is now an auth error, which main() reports and exits on."""
+    from p1.adapters import graph_auth
+
+    damaged = tmp_path / "graph_token_cache.bin"
+    damaged.write_text('{"RefreshToken": {}}}')
+    monkeypatch.setattr(
+        runner, "get_access_token", lambda **kwargs: graph_auth.get_access_token(**kwargs, cache_path=damaged)
+    )
+    with pytest.raises(runner.GraphAuthError, match="graph_repair_token_cache.py"):
+        runner._wait_for_token("tenant", "client")
+    assert logs.slept == []
+    assert damaged.read_text() == '{"RefreshToken": {}}}'
+
+
+def test_a_damaged_cache_is_reported_as_skipped_each_poll_not_as_a_failure(monkeypatch, logs):
+    from p1.adapters.graph_auth import GraphCacheDamagedError
+
+    def damaged(**kwargs):
+        raise GraphCacheDamagedError("The Graph sign-in cache x cannot be read")
+
+    monkeypatch.setattr(runner, "_ingest_and_classify", damaged)
+    runner._poll_ingest(tenant_id="t", client_id="c", team_id="x", gateway=None, db_path="db")
+    assert any("[ingest] SKIPPED" in line and "cannot be read" in line for line in logs.lines)
+    assert not any("FAILED" in line for line in logs.lines)

@@ -31,10 +31,30 @@ The cache file itself holds a live refresh token -- as sensitive as any
 other credential in .env -- so it lives under data/ alongside the
 sqlite databases, which .gitignore already excludes wholesale, rather
 than inventing a new ignore rule.
+
+Several runners share the one file (the two P1 runners both use the
+default path), so it is protected three ways. Writes are atomic: a
+temporary file in the same folder is written and renamed over the
+cache, so a reader sees the whole old file or the whole new one, never
+half of either (the old truncate-then-write left a stray character
+behind on 24 Nov 2026 and every Teams poll failed for nine days). Only
+one process at a time may load, refresh and save (an exclusive lock
+beside the file), so one runner's refresh never overwrites another's.
+And a file that cannot be read raises GraphCacheDamagedError, a
+GraphAuthError, instead of a bare JSON error that no caller handled:
+the runner then says so in its log (and refuses to start) rather than
+failing every poll with a message that points nowhere.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import json
+import os
+import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import msal
@@ -45,6 +65,10 @@ GRAPH_SCOPES = [
 
 # Repo-root-relative, matching every other script's own data/*.db convention.
 DEFAULT_CACHE_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" / "graph_token_cache.bin"
+
+LOCK_WAIT_SECONDS = 60.0
+"""How long one runner waits for another to finish refreshing the shared cache. A silent refresh is one
+network call, so this is generous; if it runs out the poll is skipped and tried again next interval."""
 
 
 class GraphAuthError(Exception):
@@ -59,17 +83,83 @@ class GraphAuthError(Exception):
     in again, which only allow_interactive=True ever attempts."""
 
 
+class GraphCacheDamagedError(GraphAuthError):
+    """The cache file exists but cannot be read. It is not "never signed in" and not "token expired": the file itself
+    is damaged. Unattended callers skip the poll, as with any GraphAuthError; a person runs
+    scripts/graph_repair_token_cache.py, or deletes the file and runs scripts/graph_seed_token_cache.py to sign in again."""
+
+
+def _damaged(cache_path: Path, reason: str) -> GraphCacheDamagedError:
+    # Never put the file's text in the message: it holds a refresh token. Only where it went wrong.
+    return GraphCacheDamagedError(
+        f"The Graph sign-in cache {cache_path} cannot be read ({reason}). Nothing was changed. "
+        "To mend it run scripts/graph_repair_token_cache.py; if that cannot, delete the file "
+        "and run scripts/graph_seed_token_cache.py to sign in again."
+    )
+
+
 def _load_cache(cache_path: Path) -> msal.SerializableTokenCache:
     cache = msal.SerializableTokenCache()
-    if cache_path.exists():
-        cache.deserialize(cache_path.read_text())
+    if not cache_path.exists():
+        return cache
+    try:
+        text = cache_path.read_text()
+        holds_object = isinstance(json.loads(text), dict)
+    except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError are both ValueErrors
+        raise _damaged(cache_path, f"{type(exc).__name__}: {exc}") from None
+    if not holds_object:
+        raise _damaged(cache_path, "the file does not hold a JSON object")
+    cache.deserialize(text)
     return cache
 
 
 def _save_cache_if_changed(cache: msal.SerializableTokenCache, cache_path: Path) -> None:
     if cache.has_state_changed:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(cache.serialize())
+        write_cache_atomically(cache_path, cache.serialize())
+
+
+def write_cache_atomically(cache_path: Path, text: str) -> None:
+    """Replace the cache with `text` in one step: write a temporary file beside it, then rename it over the cache.
+    A reader (another runner, or this one after a crash) sees the old file or the new one, never a torn mix. The
+    file is private to its owner because it holds a refresh token. If anything fails the old file is untouched."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=cache_path.parent, prefix=cache_path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, cache_path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)
+        raise
+
+
+@contextlib.contextmanager
+def exclusive_access(cache_path: Path, wait_seconds: float = LOCK_WAIT_SECONDS) -> Iterator[None]:
+    """One process at a time may load, refresh and save the cache. The lock is a file beside the cache, released by the
+    operating system if the holder dies, so it can never be left stuck. Waiting longer than `wait_seconds` raises
+    GraphAuthError, which an unattended caller treats as "skip this poll"."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_path.with_name(cache_path.name + ".lock")
+    with open(lock_path, "a") as handle:
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise GraphAuthError(
+                        f"Another runner has held the Graph sign-in cache {cache_path} for over {wait_seconds:g}s; "
+                        "this poll was skipped and will be tried again."
+                    ) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def get_access_token(
@@ -79,6 +169,7 @@ def get_access_token(
     cache_path: Path = DEFAULT_CACHE_PATH,
     allow_interactive: bool = True,
     app_factory=msal.PublicClientApplication,
+    lock_wait_seconds: float = LOCK_WAIT_SECONDS,
 ) -> str:
     """Returns a live Graph access token, refreshing silently from the
     persisted cache whenever possible.
@@ -89,36 +180,37 @@ def get_access_token(
     one so no real network call and no real interactive login ever
     happens under pytest.
     """
-    cache = _load_cache(cache_path)
-    app = app_factory(
-        client_id, authority=f"https://login.microsoftonline.com/{tenant_id}", token_cache=cache,
-    )
-
-    accounts = app.get_accounts()
-    if accounts:
-        result = app.acquire_token_silent(GRAPH_SCOPES, account=accounts[0])
-        if result and "access_token" in result:
-            _save_cache_if_changed(cache, cache_path)
-            return result["access_token"]
-
-    if not allow_interactive:
-        raise GraphAuthError(
-            "No valid cached Graph token: either scripts/graph_seed_token_cache.py has never been "
-            "run against this cache, or the cached refresh token has expired/been revoked. "
-            "Run scripts/graph_seed_token_cache.py once (interactive sign-in) to fix this."
+    with exclusive_access(cache_path, lock_wait_seconds):
+        cache = _load_cache(cache_path)
+        app = app_factory(
+            client_id, authority=f"https://login.microsoftonline.com/{tenant_id}", token_cache=cache,
         )
 
-    # Exactly graph_login.py's own device-code flow, reused rather than
-    # duplicated -- the only difference is the result is also persisted
-    # into `cache` here, which graph_login.py's own .env-only flow never did.
-    flow = app.initiate_device_flow(scopes=GRAPH_SCOPES)
-    if "user_code" not in flow:
-        raise GraphAuthError(f"Could not start device flow: {flow.get('error_description', flow)}")
-    print(flow["message"])
-    result = app.acquire_token_by_device_flow(flow)
-    if "access_token" not in result:
-        raise GraphAuthError(
-            f"Sign-in did not produce a token: {result.get('error')} -- {result.get('error_description')}"
-        )
-    _save_cache_if_changed(cache, cache_path)
-    return result["access_token"]
+        accounts = app.get_accounts()
+        if accounts:
+            result = app.acquire_token_silent(GRAPH_SCOPES, account=accounts[0])
+            if result and "access_token" in result:
+                _save_cache_if_changed(cache, cache_path)
+                return result["access_token"]
+
+        if not allow_interactive:
+            raise GraphAuthError(
+                "No valid cached Graph token: either scripts/graph_seed_token_cache.py has never been "
+                "run against this cache, or the cached refresh token has expired/been revoked. "
+                "Run scripts/graph_seed_token_cache.py once (interactive sign-in) to fix this."
+            )
+
+        # Exactly graph_login.py's own device-code flow, reused rather than
+        # duplicated -- the only difference is the result is also persisted
+        # into `cache` here, which graph_login.py's own .env-only flow never did.
+        flow = app.initiate_device_flow(scopes=GRAPH_SCOPES)
+        if "user_code" not in flow:
+            raise GraphAuthError(f"Could not start device flow: {flow.get('error_description', flow)}")
+        print(flow["message"])
+        result = app.acquire_token_by_device_flow(flow)
+        if "access_token" not in result:
+            raise GraphAuthError(
+                f"Sign-in did not produce a token: {result.get('error')} -- {result.get('error_description')}"
+            )
+        _save_cache_if_changed(cache, cache_path)
+        return result["access_token"]
