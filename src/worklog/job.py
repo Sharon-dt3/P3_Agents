@@ -41,6 +41,7 @@ AWAITING_APPROVAL = "awaiting_approval"
 REJECTED_STATUS = "rejected"
 ALREADY_PUBLISHED = "already_published"
 SKIPPED_NON_WORKING_DAY = "skipped_non_working_day"
+NOT_DUE = "not_due"  # a full cycle found the report's time has not come yet, and made nothing
 FAILED = "failed"
 
 
