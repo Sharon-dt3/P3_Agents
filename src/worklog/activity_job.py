@@ -1,7 +1,7 @@
 """The scheduled Jira activity reports: read Jira, write the summary, propose it, and send it only once a person has approved.
 
 Same gate as the work-record reports (job._propose_and_send): one proposal per report per day or week, refreshed while it is still waiting, sent only
-through guarded_send. A Jira that cannot be read stops the job and posts nothing; it is never turned into "nothing happened".
+through guarded_send. A tracker (Jira, Azure DevOps) that cannot be read stops the job and posts nothing; it is never turned into "nothing happened".
 """
 
 from __future__ import annotations
@@ -14,13 +14,17 @@ from spine.config.calendar import is_working_day
 
 from p1.storage.db import DEFAULT_DB_PATH
 from worklog import job
-from worklog.azure_devops_activity import AzureDevOpsActivityReader
-from worklog.config import JIRA_ACTIVITY, ProjectConfig
+from worklog.azure_devops_activity import AZURE_DEVOPS, AzureDevOpsActivityReader
+from worklog.config import AZURE_DEVOPS_ACTIVITY, JIRA_ACTIVITY, ProjectConfig
 from worklog.hours import week_start_for
-from worklog.jira_activity import JiraActivityReader, render_activity
+from worklog.jira_activity import JIRA, JiraActivityReader, render_activity
 from worklog.sources.base import SourceError
 
 ActivityReader = JiraActivityReader | AzureDevOpsActivityReader
+
+
+def tracker_name(config: ProjectConfig) -> str:
+    return AZURE_DEVOPS.tracker if config.report == AZURE_DEVOPS_ACTIVITY else JIRA.tracker
 
 
 def build_activity_content(config: ProjectConfig, reader: ActivityReader, first_day: date, last_day: date, now: datetime | None = None) -> tuple[str, list[str], bool]:
@@ -52,7 +56,7 @@ def _run(
     try:
         content, refs, incomplete = build_activity_content(config, reader, first_day, last_day, now)
     except SourceError as exc:
-        return job.JobResult(config.project_id, key_day.isoformat(), job.FAILED, f"could not read Jira, nothing was posted: {exc}")
+        return job.JobResult(config.project_id, key_day.isoformat(), job.FAILED, f"could not read {tracker_name(config)}, nothing was posted: {exc}")
     return job._propose_and_send(
         config,
         proposal_type=proposal_type,

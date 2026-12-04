@@ -8,14 +8,15 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from worklog import activity_job
+from p1.storage.db import init_db
+from worklog import activity_job, job
 from worklog.azure_devops_activity import AzureDevOpsActivityReader
 from worklog.config import ConfigError, parse_project_config
 from worklog.http import HttpClient
 from worklog.jira_activity import render_activity
 from worklog.secrets import EnvSecretProvider, MissingSecretError
 from worklog.sources import AzureDevOpsSettings, SourceError
-from worklog.testing import project_data
+from worklog.testing import RecordingPublisher, project_data
 from worklog.wiring import build_sources
 
 ORG = "https://dev.azure.com/dt3"
@@ -814,3 +815,16 @@ def test_a_state_the_reader_has_no_category_for_is_grouped_by_its_name_for_every
 def test_a_resolved_bug_counts_as_done_and_a_new_one_as_to_do():
     fake = FakeOrg({"P": {1: work_item(kind="Bug", state="Resolved"), 2: work_item(kind="Bug", state="New"), 3: work_item(kind="Bug", state="Active")}})
     assert read(fake).projects[0].counts == {"To Do": 1, "In Progress": 1, "Done": 1}
+
+
+def test_a_failure_to_read_names_azure_devops_not_jira(tmp_path):
+    class Unreachable:
+        def read(self, *args, **kwargs):
+            raise SourceError("could not reach the server (ConnectError)")
+
+    db = str(tmp_path / "w.db")
+    init_db(db)
+    result = activity_job.run_activity_daily(parse_project_config(ado_data()), Unreachable(), date(2026, 10, 15), publisher=RecordingPublisher(), db_path=db)
+
+    assert result.status == job.FAILED
+    assert result.detail == "could not read Azure DevOps, nothing was posted: could not reach the server (ConnectError)"

@@ -34,6 +34,7 @@ from worklog.runner import (
     DAILY,
     DEFAULT_CATCH_UP_HOURS,
     HEALTH_CHECK_MINUTES,
+    RETRY_MINUTES,
     WEEKLY,
     ProjectRuntime,
     RunLedger,
@@ -179,7 +180,9 @@ def main(
         print_fn(_describe(outcome))
     print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to the alerts channel of each project that has one" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
     heartbeat = Heartbeat(base / args.heartbeat_file)
-    scheduler = worker.scheduler()
+    scheduler = worker.scheduler(retry_missed=not args.no_catch_up)
+    print_fn(f"A report that fails or is slept through is retried every {RETRY_MINUTES} minutes." if not args.no_catch_up
+             else "Missed and failed reports are NOT made up or retried (--no-catch-up).")
     scheduler.start()
     heartbeat.beat()
     print_fn("Worker running. Ctrl-C to stop.")

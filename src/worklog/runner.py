@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -54,6 +55,8 @@ WEEKLY = "weekly"
 DEFAULT_CATCH_UP_HOURS = 72
 HEALTH_CHECK_MINUTES = 10
 HOLD_AFTER_HOURS = 6
+RETRY_MINUTES = 10  # how often a running worker looks for a report that is due and not done: it failed, or the machine slept through its time
+RETRY_GRACE = timedelta(minutes=5)  # a report this fresh is left to its own scheduled run, which may still be under way
 DONE_STATUSES = frozenset(
     {job.PUBLISHED, job.AWAITING_APPROVAL, job.REJECTED_STATUS, job.ALREADY_PUBLISHED, job.SKIPPED_NON_WORKING_DAY}
 )
@@ -142,6 +145,7 @@ class Worker:
         self._now = now_fn
         self._alert_store = alerting.AlertStore(db_path)
         self._alert_delivery = alert_delivery
+        self._one_at_a_time = threading.RLock()  # a scheduled run and a retry never make the same report side by side
         self._first_seen = {pid: self._alert_store.first_seen(pid, now_fn()) for pid in self._runtimes}
 
     @property
@@ -155,6 +159,10 @@ class Worker:
 
     def execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool = True) -> JobResult:
         """Run one job for one project and day, and record it as done if it was. Never raises for a project's own problems."""
+        with self._one_at_a_time:
+            return self._execute(project_id, kind, day, allow_auto_approve=allow_auto_approve)
+
+    def _execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool) -> JobResult:
         runtime = self._runtimes[project_id]
         config = runtime.config
         if runtime.source is None:
@@ -262,11 +270,30 @@ class Worker:
                 out.append(MakeUp(runtime.config.project_id, kind, day, due, (now - due).total_seconds() / 3600))
         return sorted(out, key=lambda m: (m.scheduled_for, m.project_id, m.kind))
 
-    def catch_up(self, now: datetime | None = None) -> list[tuple[MakeUp, JobResult]]:
+    def catch_up(self, now: datetime | None = None, *, grace: timedelta = timedelta(0)) -> list[tuple[MakeUp, JobResult]]:
+        """Make every report that is due and not done (see make_ups) and was due at least `grace` ago. One made more than HOLD_AFTER_HOURS late
+        waits for a person."""
         done = []
         for makeup in self.make_ups(now):
-            result = self.execute(makeup.project_id, makeup.kind, makeup.day, allow_auto_approve=makeup.late_hours <= HOLD_AFTER_HOURS)
+            if timedelta(hours=makeup.late_hours) < grace:
+                continue
+            with self._one_at_a_time:
+                if self._ledger.has_run(job_id(makeup.project_id, makeup.kind), makeup.scheduled_for):
+                    continue  # its scheduled run finished while this one waited
+                result = self.execute(makeup.project_id, makeup.kind, makeup.day, allow_auto_approve=makeup.late_hours <= HOLD_AFTER_HOURS)
             done.append((makeup, result))
+        return done
+
+    def retry_missed(self, now: datetime | None = None) -> list[tuple[MakeUp, JobResult]]:
+        """What a running worker does on a timer: catch up on any report that failed or was slept through. A report that keeps failing is tried
+        again each time. Never raises: the next try must still happen."""
+        try:
+            done = self.catch_up(now, grace=RETRY_GRACE)
+        except Exception:
+            logger.exception("worklog: looking for missed reports raised")
+            return []
+        for makeup, result in done:
+            logger.info("worklog retry %s %s for %s (%.1fh late): %s", makeup.project_id, makeup.kind, makeup.day, makeup.late_hours, result.status)
         return done
 
     def health_alerts(self, now: datetime | None = None) -> list[alerting.Alert]:
@@ -305,8 +332,9 @@ class Worker:
             logger.exception("worklog health check failed")
             return []
 
-    def scheduler(self) -> BackgroundScheduler:
-        """A scheduler with a daily and a weekly job per project, each in its project's timezone. Not started: the caller starts it."""
+    def scheduler(self, *, retry_missed: bool = True) -> BackgroundScheduler:
+        """A scheduler with a daily and a weekly job per project, each in its project's timezone, and (unless `retry_missed` is off) the timer that
+        retries what failed or was slept through. Not started: the caller starts it."""
         scheduler = BackgroundScheduler()
         configs = [rt.config for rt in self._runtimes.values()]
         add_scheduled_jobs(
@@ -324,6 +352,11 @@ class Worker:
             lambda c: {"project_id": c.project_id, "kind": WEEKLY},
         )
         scheduler.add_job(self.check_health, "interval", minutes=HEALTH_CHECK_MINUTES, id="worklog_health", coalesce=True, max_instances=1)
+        if retry_missed:
+            scheduler.add_job(
+                self.retry_missed, "interval", minutes=RETRY_MINUTES, id="worklog_retry", coalesce=True, max_instances=1,
+                misfire_grace_time=HOLD_AFTER_HOURS * 3600,  # after a sleep it runs at once, not at the next interval
+            )
         return scheduler
 
     def describe(self) -> list[str]:
