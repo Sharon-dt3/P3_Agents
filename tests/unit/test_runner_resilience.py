@@ -10,6 +10,7 @@ runner's 5-minute tick kept busy:
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -229,3 +230,19 @@ def test_a_damaged_cache_is_reported_as_skipped_each_poll_not_as_a_failure(monke
     runner._poll_ingest(tenant_id="t", client_id="c", team_id="x", gateway=None, db_path="db")
     assert any("[ingest] SKIPPED" in line and "cannot be read" in line for line in logs.lines)
     assert not any("FAILED" in line for line in logs.lines)
+
+
+@pytest.mark.parametrize("name", ["live_runner_p1_agent_test", "live_runner_teams_agent_test"])
+def test_the_online_copy_is_off_when_no_address_is_set(monkeypatch, name):
+    live, copied, said = importlib.import_module(name), [], []
+    monkeypatch.setitem(sys.modules, "sync_to_supabase", SimpleNamespace(run_sync=lambda **given: copied.append(given)))
+    monkeypatch.setattr(live, "_log", said.append)
+    monkeypatch.delenv("SUPABASE_DB_URL", raising=False)
+
+    live._sync_supabase_mirror("p1.db")
+
+    assert copied == [] and said == []  # nothing is attempted, and nothing is logged about it every five minutes
+
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://stand-in.invalid/db")
+    live._sync_supabase_mirror("p1.db")
+    assert copied == [{"sqlite_path": "p1.db"}]

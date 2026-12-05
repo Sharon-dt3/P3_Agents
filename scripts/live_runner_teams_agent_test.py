@@ -182,6 +182,8 @@ def _sync_supabase_mirror(db_path: str) -> None:
     error to Supabase must never be able to take down the ingest poll it
     rides along with -- the same posture _poll_ingest already takes
     toward Graph/classification errors below."""
+    if not os.environ.get("SUPABASE_DB_URL"):
+        return  # no address set: the mirror is switched off
     try:
         from sync_to_supabase import run_sync
 
