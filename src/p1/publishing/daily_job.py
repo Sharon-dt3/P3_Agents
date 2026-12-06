@@ -70,7 +70,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from p1.approval.proposals import APPLIED, APPROVED, PENDING, REJECTED, ProposalStore
-from p1.approval.write_guard import WriteRefusedError, guarded_send
+from p1.approval.write_guard import (
+    HELD_BY_KILL_SWITCH,
+    KillSwitchPressedError,
+    WriteRefusedError,
+    guarded_send,
+    kill_switch_pressed,
+)
 from p1.config.calendar import is_working_day
 from p1.config.schema import ChannelConfig
 from p1.prompts import PromptRegistry
@@ -129,6 +135,11 @@ def run_daily_digest_job(
 
     if not is_working_day(resolved_day, config):
         return JobResult(channel_id, date_str, SKIPPED_NON_WORKING_DAY, "not a working day for this channel")
+
+    # DEB's kill switch (PL-04): before the model is asked for anything, so a pressed switch costs nothing and a
+    # runner that calls this every few minutes does not keep drafting a digest that cannot go.
+    if kill_switch_pressed():
+        return JobResult(channel_id, date_str, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was built or sent")
 
     # Regenerating today's content is always safe -- CHN-13's own
     # idempotency key means this never duplicates or drifts, whether
@@ -217,6 +228,9 @@ def run_daily_digest_job(
             store=proposal_store,
             db_path=db_path,
         )
+    except KillSwitchPressedError:
+        # Pressed after the check above: the proposal is left as it is, and the next run sends it once it is released.
+        return JobResult(channel_id, date_str, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was sent")
     except WriteRefusedError:
         # guarded_send() has already logged this refusal to write_log --
         # this only translates its one generic refusal into this job's

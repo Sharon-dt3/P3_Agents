@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Protocol
 
 from spine.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
-from spine.approval.write_guard import WriteRefusedError, guarded_send
+from spine.approval.kill_switch import HELD_BY_KILL_SWITCH
+from spine.approval.write_guard import KillSwitchPressedError, WriteRefusedError, guarded_send
 from spine.config.calendar import is_working_day
 
 from p1.storage.db import DEFAULT_DB_PATH
@@ -110,6 +111,10 @@ def _propose_and_send(
 
     try:
         guarded_send(proposal.id, action_type="channel_post", target=config.target_channel_id, send_fn=send_fn, store=store, db_path=db_path)
+    except KillSwitchPressedError:
+        # DEB's kill switch (PL-04): not sent, not failed and not done. The proposal is left as it is, so the report is made up
+        # once the switch is released (at the next start of the worker, or by a run once).
+        return JobResult(config.project_id, day_text, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was sent", proposal.id, incomplete)
     except WriteRefusedError:
         status = store.get(proposal.id).status
         if status == PENDING:

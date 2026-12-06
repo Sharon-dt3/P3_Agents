@@ -28,6 +28,7 @@ from spine.approval.proposals import (
     ProposalNotFoundError,
     ProposalStore,
 )
+from spine.approval.kill_switch import kill_switch_pressed
 from spine.approval.write_guard import WriteRefusedError, guarded_send
 
 from worklog.audit import scrub, write_audit
@@ -46,6 +47,7 @@ REPORT_TYPES = (DAILY_TYPE, WEEKLY_TYPE, ACTIVITY_DAILY_TYPE, ACTIVITY_WEEKLY_TY
 SENT = "sent"
 REJECTED_OUTCOME = "rejected"
 REFUSED = "refused"
+KILL_SWITCH_ON = "The kill switch is on, so nothing was approved or sent. Approve it again once the switch is released."
 SEND_FAILED = "send_failed"
 REFRESHED = "refreshed"  # Jira changed since the report was prepared: nothing was sent, the report was updated, and it needs approving again
 REFRESH_FAILED = "refresh_failed"  # Jira could not be re-read: nothing was sent
@@ -162,6 +164,9 @@ def approve_and_send(
         return ActionResult(proposal.id, REFUSED, "this report was already sent")
     if proposal.status == REJECTED:
         return ActionResult(proposal.id, REFUSED, "this report was rejected and cannot be sent")
+    # DEB's kill switch (PL-04): before anything is decided or re-read, so the report is left exactly as it was.
+    if kill_switch_pressed():
+        return ActionResult(proposal.id, REFUSED, KILL_SWITCH_ON)
     if proposal.status == PENDING and refresher is not None:
         outcome = _refresh(proposal, refresher, store, db_path, approver_id)
         if isinstance(outcome, ActionResult):

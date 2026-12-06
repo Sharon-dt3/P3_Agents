@@ -88,7 +88,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from p1.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
-from p1.approval.write_guard import WriteRefusedError, guarded_send
+from p1.approval.write_guard import HELD_BY_KILL_SWITCH, KillSwitchPressedError, WriteRefusedError, guarded_send
 from p1.config.calendar import is_working_day
 from p1.config.schema import ChannelConfig
 from p1.participation.ledger import (
@@ -393,6 +393,9 @@ def _evaluate_member(
             store=proposal_store,
             db_path=db_path,
         )
+    except KillSwitchPressedError:
+        # Left as it is (DEB's kill switch, PL-04): the next run sends it once the switch is released.
+        return EscalationResult(channel_id, member_id, date_str, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was sent")
     except WriteRefusedError:
         current_status = proposal_store.get(proposal.id).status
         if current_status == PENDING:

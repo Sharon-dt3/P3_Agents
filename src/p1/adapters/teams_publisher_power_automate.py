@@ -23,6 +23,8 @@ the code level too, not just at the Azure AD app-registration level.
 from __future__ import annotations
 
 import httpx
+from spine.approval.kill_switch import kill_switch_pressed
+from spine.approval.write_guard import KillSwitchPressedError
 
 from p1.adapters.teams_publisher import TeamsPublisher
 
@@ -50,6 +52,10 @@ class PowerAutomateTeamsPublisher(TeamsPublisher):
         return self._post(action_type=DIRECT_MESSAGE, target=member_id, content=content)
 
     def _post(self, *, action_type: str, target: str, content: str) -> dict:
+        # DEB's kill switch (PL-04, ADR-020): the last place anything can stop. Every real send of this program ends
+        # here, so a send that got past every other check (or never went through one) is still not made.
+        if kill_switch_pressed():
+            raise KillSwitchPressedError("the kill switch is pressed; nothing is posted until it is released")
         try:
             resp = self._client.post(
                 self._flow_url,

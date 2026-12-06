@@ -16,6 +16,7 @@ _OPT_IN_SETTINGS = (
     "P1_PEER_NUDGE_LEDGERS",
     "P1_WRITE_OUTCOME_RECORDS",
     "P1_OUTCOMES_DIR",
+    "DEB_KILL_SWITCH_FILE",  # DEB's kill switch (PL-04): a test run from a shell DEB started must not find the live flag
 )
 
 

@@ -55,7 +55,7 @@ from p1.approval.proposals import (
     Proposal,
     ProposalStore,
 )
-from p1.approval.write_guard import WriteRefusedError, guarded_send
+from p1.approval.write_guard import WriteRefusedError, guarded_send, kill_switch_pressed
 from p1.config.loader import ChannelConfigStore
 from p1.storage.db import DEFAULT_DB_PATH, get_connection
 from p1.storage.digests_repo import DigestStore
@@ -71,6 +71,9 @@ class PendingApproval:
     created_at: str
     summary: str
     payload: dict
+
+
+KILL_SWITCH_ON = "The kill switch is on, so nothing was approved or sent. Approve it again once the switch is released."
 
 
 @dataclass(frozen=True)
@@ -160,6 +163,11 @@ def approve_and_send(
     the one function either surface calls; see this module's own
     docstring for why that is what makes the two surfaces' audit
     records identical rather than merely similar."""
+    # DEB's kill switch (PL-04): before anything is decided. Approving now would leave the proposal approved and unsent,
+    # and an approved proposal cannot be approved again, so it is left waiting for a person, as it was.
+    if kill_switch_pressed():
+        return ActionResult(proposal_id, "refused", KILL_SWITCH_ON)
+
     proposal_store = proposal_store or ProposalStore(db_path)
     config_store = config_store or ChannelConfigStore()
     digest_store = digest_store or DigestStore(db_path)

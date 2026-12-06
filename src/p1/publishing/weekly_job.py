@@ -40,7 +40,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from p1.approval.proposals import APPLIED, APPROVED, PENDING, REJECTED, ProposalStore
-from p1.approval.write_guard import WriteRefusedError, guarded_send
+from p1.approval.write_guard import (
+    HELD_BY_KILL_SWITCH,
+    KillSwitchPressedError,
+    WriteRefusedError,
+    guarded_send,
+    kill_switch_pressed,
+)
 from p1.config.schema import ChannelConfig
 from p1.prompts import PromptRegistry
 from p1.publishing.daily_job import (
@@ -82,6 +88,10 @@ def run_weekly_rollup_job(
 
     if resolved_end in config.non_working_dates:
         return JobResult(channel_id, date_str, SKIPPED_NON_WORKING_DAY, "week-end date is a configured non-working date")
+
+    # DEB's kill switch (PL-04): before the model is asked for anything.
+    if kill_switch_pressed():
+        return JobResult(channel_id, date_str, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was built or sent")
 
     result = generate_and_persist_weekly_rollup(
         channel_id, resolved_end, config, gateway, db_path=db_path, prompt_registry=prompt_registry,
@@ -132,6 +142,8 @@ def run_weekly_rollup_job(
             store=proposal_store,
             db_path=db_path,
         )
+    except KillSwitchPressedError:
+        return JobResult(channel_id, date_str, HELD_BY_KILL_SWITCH, "the kill switch is pressed: nothing was sent")
     except WriteRefusedError:
         current_status = proposal_store.get(proposal.id).status
         if current_status == PENDING:
