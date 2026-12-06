@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import sys
 import threading
 import time
@@ -96,6 +97,7 @@ from p1.publishing.catchup import run_missed_publishing
 from p1.publishing.daily_job import run_daily_digest_job
 from p1.publishing.scheduler import add_weekly_rollup_jobs, build_scheduler
 from p1.publishing.weekly_job import run_weekly_rollup_job
+from p1.run_log import RunLog
 from p1.standard_interface import (
     add_arguments,
     apply_mode,
@@ -305,12 +307,14 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
         _log("[escalation] SKIPPED -- config load failed this tick")
         return
 
+    failure: Exception | None = None  # the first thing that went wrong in this tick, for the run record
     try:
         nudge_results = run_nudge_job(CHANNEL_ID, config, publisher, day=today, db_path=db_path)
         for r in nudge_results:
             who = r.member_id or "(channel-level)"
             _log(f"[nudge] {r.date} {who}: {r.status} -- {r.detail}")
     except Exception as exc:  # noqa: BLE001
+        failure = exc
         _log(f"[nudge] FAILED -- {type(exc).__name__}: {exc}")
 
     try:
@@ -319,7 +323,9 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
             who = r.member_id or "(channel-level)"
             _log(f"[escalation] {r.date} {who}: {r.status} -- {r.detail}")
     except Exception as exc:  # noqa: BLE001
+        failure = failure or exc
         _log(f"[escalation] FAILED -- {type(exc).__name__}: {exc}")
+    _record_run("nudge", config, failure=failure)
 
 
 # One publishing job at a time in this process: the scheduled digest job, its
@@ -337,6 +343,10 @@ _ingest_lock = threading.Lock()
 # the attempt fails and is retried/caught up: a late, complete digest beats an
 # on-time, incomplete one that is final the moment it posts.
 _PRE_PUBLISH_REFRESH = None
+
+# Set by main() when the scheduler runs: P1's record of its scheduled runs, which DEB reads
+# (p1.run_log). None means nothing is recorded, as in `--once`, where DEB records the run itself.
+_RUN_LOG: RunLog | None = None
 
 CATCHUP_MINUTES = 5
 _NETWORK_WAIT_SECONDS = 30
@@ -357,7 +367,14 @@ def _run_with_retries(label: str, job, kwargs) -> None:
         _run_with_retries_locked(label, job, kwargs)
 
 
+def _record_run(kind: str, config, failure: BaseException | None = None) -> None:
+    """Leave a row in P1's run record for today's run of this kind. Never raises (p1.run_log)."""
+    if _RUN_LOG is not None and config is not None:
+        _RUN_LOG.record(kind, config, failure=failure)
+
+
 def _run_with_retries_locked(label: str, job, kwargs) -> None:
+    last: Exception | None = None
     for attempt in range(1, _JOB_ATTEMPTS + 1):
         try:
             if _PRE_PUBLISH_REFRESH is not None:
@@ -365,11 +382,14 @@ def _run_with_retries_locked(label: str, job, kwargs) -> None:
                 _PRE_PUBLISH_REFRESH()
             result = job(**kwargs)
             _log(f"[{label}] {result.date}: {result.status} -- {result.detail}")
+            _record_run(label, kwargs.get("config"))
             return
         except Exception as exc:  # noqa: BLE001
+            last = exc
             _log(f"[{label}] attempt {attempt}/{_JOB_ATTEMPTS} FAILED -- {type(exc).__name__}: {exc}")
             if attempt < _JOB_ATTEMPTS:
                 time.sleep(_JOB_RETRY_WAIT_SECONDS)
+    _record_run(label, kwargs.get("config"), failure=last)
     _log(f"[{label}] gave up after {_JOB_ATTEMPTS} attempts -- the catch-up check retries every "
          f"{CATCHUP_MINUTES} min today, or re-run scripts/run_live_pipeline_teams_agent_test.py now")
 
@@ -384,6 +404,7 @@ def _catch_up(**kwargs) -> None:
         try:
             for kind, result in run_missed_publishing(**kwargs, before=_PRE_PUBLISH_REFRESH):
                 _log(f"[catch-up] {kind} {result.date}: {result.status} -- {result.detail}")
+                _record_run(kind, kwargs.get("config"))
         except Exception as exc:  # noqa: BLE001
             _log(f"[catch-up] FAILED, will retry next tick -- {type(exc).__name__}: {exc}")
 
@@ -461,7 +482,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Could not obtain an initial Graph token: {exc}")
         return 1
 
-    global _PRE_PUBLISH_REFRESH
+    global _PRE_PUBLISH_REFRESH, _RUN_LOG
+    _RUN_LOG = RunLog(LIVE_DB_PATH, RUNNER, log=_log)
+    try:
+        _RUN_LOG.create()
+    except (sqlite3.Error, OSError) as exc:  # the record is for DEB; it must not stop the runner starting
+        _log(f"[run-log] the run record could not be set up -- {type(exc).__name__}: {exc}")
     _PRE_PUBLISH_REFRESH = lambda: _ingest_and_classify(
         tenant_id=tenant_id, client_id=client_id, team_id=team_id, gateway=gateway, db_path=LIVE_DB_PATH,
     )
