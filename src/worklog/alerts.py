@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from spine.approval.kill_switch import kill_switch_pressed
 from spine.approval.proposals import APPROVED, PENDING
 
 from worklog import approval
@@ -214,7 +215,10 @@ class AlertDelivery:
             channel = channels.get(alert.project_id)
             posted: bool | None = None
             note = ""
-            if self._publisher is not None and channel and not posted_before and attempts < MAX_POST_ATTEMPTS:
+            if self._publisher is not None and channel and not posted_before and attempts < MAX_POST_ATTEMPTS and kill_switch_pressed():
+                # DEB's kill switch (PL-04): it is in the alert file, and no try is counted, so all six are left for later.
+                note = "the kill switch is pressed, so it is in the alert file only and will be posted once it is released"
+            elif self._publisher is not None and channel and not posted_before and attempts < MAX_POST_ATTEMPTS:
                 try:
                     self._publisher.post_channel_message(channel, alert.text)
                 except Exception as exc:  # noqa: BLE001 -- any failure to post is recorded and retried; the alert is already in the local file

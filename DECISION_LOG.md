@@ -6330,3 +6330,22 @@ Three leftovers from the digest preview (see the two entries above).
 **Not changed.** Both runners still share one cache file (sharing plus the lock is simpler than two interactive sign-ins). A file that exists but cannot be opened (permissions) is still an `OSError`, which startup treats as "no internet yet" and retries; that is an older, separate wording problem.
 
 **Verified.** 41 new tests (the whole suite is 1540 passed, 2 skipped, up from 1499); 17 deliberate breaks of the new rules were all caught, including the atomic write, the lock, the file's text staying out of every message, and the repair tool never touching a file it cannot mend. A dry run of the repair script against the real cache reports it repairable with one stray character and changes nothing.
+
+## 2026-12-06 -- DEB's kill switch (PL-04, ADR-020): nothing is sent while one file exists
+
+**What it is.** DEB (the Delivery Enablement Buddy console) has one control that blocks every agent's sends. It is a file, `kill_switch.json` in DEB's data folder. DEB gives every program it starts the file's path in `DEB_KILL_SWITCH_FILE`. While the file exists nothing in P1 or the Jira worklog posts. The check asks only whether the file is there, so what is inside it cannot go wrong; a file that is there but cannot be looked at counts as pressed. With no setting at all (a program DEB did not start) there is nothing to look at, so the switch is not pressed.
+
+**Where it is checked (`spine.approval.kill_switch.kill_switch_pressed`, looked at again every time).**
+1. `guarded_send`, first, before the proposal is read: refuses with `KillSwitchPressedError`, a `WriteRefusedError`, so every caller already treats it as "nothing was sent". It writes a `refused` row to `write_log` with `reason: kill_switch`. The proposal is left as it was: not failed, not applied. Once the switch is released the same proposal goes, once.
+2. `PowerAutomateTeamsPublisher._post`, the last place: every real send of this program ends here, so a send that never went through a guard (the scripts) is still stopped.
+3. The jobs report a new status, `held_by_kill_switch`, which is not "done" and not "failed". The daily and weekly digests check before the model is asked for anything, because a runner calls them every few minutes and a held digest would otherwise be drafted again each time. The nudge and escalation jobs, and the worklog's `_propose_and_send`, answer it when `guarded_send` refuses.
+4. A person approving on either approval page while it is pressed is told so and **nothing is approved**. Approving first would leave the proposal approved and unsent, and P1 cannot approve an approved proposal again.
+5. The worklog's own alerts are written to the alert file as before but not posted, and no try is counted: they use up six tries, and a pressed switch must not use them up.
+
+**What happens after a release.** P1: today's digest is picked up by the catch-up on its next tick, and nudges and escalations by the next cycle the same day (nothing was marked sent). The worklog: a held report is not recorded as done, so it is made up at the next start of the worker or by a run once; until then its health check can say it is overdue. Nothing is replayed for an earlier day.
+
+**Not changed.** Nothing is stopped and no mode is changed. Log-only still posts nothing. The worklog's shadow publisher writes a file and is not a send.
+
+**Also fixed.** The worklog tests read the real `.env` through an import and failed once `WORKLOG_APPROVER_ID` was in it (`test_the_command_needs_a_name_and_checks_the_projects_approvers`); the worklog and spine tests now clear it and `DEB_KILL_SWITCH_FILE`, as the unit tests already cleared their opt-in settings. The whole suite also passes with `DEB_KILL_SWITCH_FILE` set to an existing file.
+
+**Verified.** 29 new tests; the whole suite is 1570 passed, 2 skipped (it was 1540 passed with the one test above failing). The live database and the live runners were not touched.

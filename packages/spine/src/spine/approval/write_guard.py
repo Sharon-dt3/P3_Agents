@@ -52,6 +52,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from spine.approval.kill_switch import kill_switch_pressed
 from spine.approval.proposals import APPROVED, ProposalStore
 from spine.storage.db import DEFAULT_DB_PATH, get_connection
 
@@ -66,6 +67,12 @@ class WriteRefusedError(Exception):
     proposal_id; or any failure to positively confirm approval at all.
     Every one of these is a deliberate refusal, never a silent no-op
     and never a send that happens anyway."""
+
+
+class KillSwitchPressedError(WriteRefusedError):
+    """DEB's kill switch is pressed (PL-04, ADR-020). A refusal like any other, so every caller already treats it as
+    "nothing was sent"; the proposal is left exactly as it was, neither failed nor applied, and goes once the switch is
+    released."""
 
 
 def guarded_send(
@@ -85,6 +92,21 @@ def guarded_send(
     guarded_send() does not interpret them, it only records them.
     """
     store = store or ProposalStore(db_path)
+
+    # First, before anything else is looked at: nothing here may depend on the rest being up while the kill switch is on.
+    if kill_switch_pressed():
+        try:
+            _log_write(
+                db_path,
+                proposal_id=proposal_id,
+                action_type=action_type,
+                target=target,
+                status="refused",
+                details={"reason": "kill_switch"},
+            )
+        except Exception:  # noqa: BLE001 -- the refusal never depends on the log being writable
+            logger.exception("could not write the kill switch refusal to write_log")
+        raise KillSwitchPressedError("the kill switch is pressed; refusing to send until it is released")
 
     try:
         proposal = store.get(proposal_id)
