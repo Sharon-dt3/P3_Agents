@@ -136,11 +136,16 @@ def write_cache_atomically(cache_path: Path, text: str) -> None:
         raise
 
 
+class GraphCacheBusy(GraphAuthError):
+    """Another runner held the cache for the whole wait. Nothing is wrong with the sign-in: a poll skips
+    this time, and a runner that is starting waits and asks again (it must not die for it)."""
+
+
 @contextlib.contextmanager
 def exclusive_access(cache_path: Path, wait_seconds: float = LOCK_WAIT_SECONDS) -> Iterator[None]:
     """One process at a time may load, refresh and save the cache. The lock is a file beside the cache, released by the
     operating system if the holder dies, so it can never be left stuck. Waiting longer than `wait_seconds` raises
-    GraphAuthError, which an unattended caller treats as "skip this poll"."""
+    GraphCacheBusy (a GraphAuthError), which an unattended caller treats as "skip this poll"."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = cache_path.with_name(cache_path.name + ".lock")
     with open(lock_path, "a") as handle:
@@ -151,7 +156,7 @@ def exclusive_access(cache_path: Path, wait_seconds: float = LOCK_WAIT_SECONDS) 
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise GraphAuthError(
+                    raise GraphCacheBusy(
                         f"Another runner has held the Graph sign-in cache {cache_path} for over {wait_seconds:g}s; "
                         "this poll was skipped and will be tried again."
                     ) from None

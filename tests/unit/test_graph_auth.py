@@ -18,6 +18,7 @@ import pytest
 from p1.adapters import graph_auth
 from p1.adapters.graph_auth import (
     GraphAuthError,
+    GraphCacheBusy,
     GraphCacheDamagedError,
     exclusive_access,
     get_access_token,
@@ -189,7 +190,7 @@ def test_runners_refreshing_together_never_lose_each_others_update(tmp_path):
 
 
 def test_a_runner_that_cannot_get_the_lock_skips_the_poll_instead_of_waiting_forever(cache):
-    with exclusive_access(cache), pytest.raises(GraphAuthError, match="Another runner has held"):
+    with exclusive_access(cache), pytest.raises(GraphCacheBusy, match="Another runner has held"):
         token(cache, factory(), lock_wait_seconds=0.2)
 
 

@@ -82,7 +82,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from p1.adapters.factory import get_teams_publisher
-from p1.adapters.graph_auth import GraphAuthError, get_access_token
+from p1.adapters.graph_auth import GraphAuthError, GraphCacheBusy, get_access_token
 from p1.adapters.teams_reader import TeamsMessage
 from p1.adapters.teams_reader_graph import GraphTeamsReader
 from p1.config.loader import ChannelConfigStore
@@ -351,6 +351,7 @@ _RUN_LOG: RunLog | None = None
 
 CATCHUP_MINUTES = 5
 _NETWORK_WAIT_SECONDS = 30
+_CACHE_BUSY_RETRY_SECONDS = 5  # the wait for the cache already lasted a minute; this only stops a tight loop
 
 _JOB_ATTEMPTS = 3
 _JOB_RETRY_WAIT_SECONDS = 120
@@ -423,8 +424,10 @@ def _wait_for_token(tenant_id: str, client_id: str) -> None:
     """Startup token check that WAITS for the internet instead of crashing:
     a runner started while offline (2026-09-24, 18:59: 'Failed to resolve
     login.microsoftonline.com') used to die with a traceback and stay dead.
-    Only a genuine connectivity failure is retried; a real auth problem
-    (GraphAuthError) still stops startup immediately."""
+    It also waits, and asks again, while the other runner holds the shared
+    sign-in cache (7 Dec 2026: a restarted runner gave up after one 60 s wait
+    and stayed down). Any other auth problem (GraphAuthError) still stops
+    startup immediately."""
     while True:
         try:
             get_access_token(tenant_id=tenant_id, client_id=client_id, allow_interactive=True)
@@ -432,6 +435,9 @@ def _wait_for_token(tenant_id: str, client_id: str) -> None:
         except (RequestException, OSError) as exc:
             _log(f"No internet yet ({type(exc).__name__}) -- retrying in {_NETWORK_WAIT_SECONDS}s. Ctrl+C to stop.")
             time.sleep(_NETWORK_WAIT_SECONDS)
+        except GraphCacheBusy:
+            _log(f"The other runner is holding the Graph sign-in cache -- asking again in {_CACHE_BUSY_RETRY_SECONDS}s. Ctrl+C to stop.")
+            time.sleep(_CACHE_BUSY_RETRY_SECONDS)
 
 
 def _run_daily_digest(**kwargs) -> None:
