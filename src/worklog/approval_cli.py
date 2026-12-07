@@ -39,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     ok = sub.add_parser("approve")
     ok.add_argument("proposal_id")
     ok.add_argument("--no-refresh", action="store_true", help="send a Jira activity report as it was prepared, without re-reading Jira first")
+    settings = sub.add_parser("settings", help="who may approve a project's reports, and whether --as is accepted; reads only")
+    settings.add_argument("--project", required=True)
     no = sub.add_parser("reject")
     no.add_argument("proposal_id")
     no.add_argument("--reason", default=None)
@@ -49,6 +51,8 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
     args = build_parser().parse_args(argv)
     base = Path(base_dir) if base_dir else Path.cwd()
     db_path = base / args.db
+    if args.command == "settings":
+        return _settings(args, base, print_fn)
     if not db_path.exists():
         print_fn(f"No database at {db_path}. Run the worker first so there is something to approve.")
         return 2
@@ -95,3 +99,15 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
     except approval.ApprovalError as exc:
         print_fn(str(exc))
         return 2
+
+
+def _settings(args: argparse.Namespace, base: Path, print_fn: Callable[[str], None]) -> int:
+    approver = (args.approver or os.environ.get("WORKLOG_APPROVER_ID", "")).strip()
+    try:
+        allowed = approval.allowed_approvers_for(base / args.projects_dir, args.project)
+    except approval.ApprovalError as exc:
+        print_fn(str(exc))
+        return 2
+    for line in approval.describe_approvers(approver, allowed):
+        print_fn(line)
+    return 0

@@ -121,6 +121,19 @@ def check_approver(approver_id: str, allowed: tuple[str, ...]) -> None:
         raise ApprovalError(f"{approver_id!r} is not one of this project's approvers")
 
 
+def describe_approvers(approver_id: str, allowed: tuple[str, ...]) -> list[str]:
+    """What a person should know before deciding: who may, and whether this name is accepted. The
+    approvers themselves are not named."""
+    who = "anyone who names themselves" if not allowed else f"{len(allowed)} named on the project's list"
+    try:
+        check_approver(approver_id, allowed)
+    except ApprovalError:
+        accepted = "NO, approving or rejecting would be refused"
+    else:
+        accepted = "yes"
+    return [f"approvers: {who}", f"you are accepted as an approver: {accepted}"]
+
+
 def allowed_approvers_for(projects_dir: str | Path, project_id: str) -> tuple[str, ...]:
     """The project's approvers. Fails closed: a report whose project file cannot be found cannot be decided."""
     for config in load_projects(projects_dir).projects:
@@ -241,6 +254,7 @@ __all__ = [
     "ProposalNotFoundError",
     "ReportSummary",
     "allowed_approvers_for",
+    "describe_approvers",
     "approve_and_send",
     "check_approver",
     "list_reports",
