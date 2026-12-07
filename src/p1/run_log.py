@@ -1,11 +1,16 @@
 """P1's own record of its scheduled runs, so DEB can say what ran, what failed and what was missed.
 
 P1 used to keep no table of its runs, only its products (a digest and when it was published), so DEB
-could show no last run and could not call a run missed. Each live runner now writes two small tables in
+could show no last run and could not call a run missed. Each live runner now writes three small tables in
 the live database, named after the runner (two runners share the file and DEB reads a table whole):
 
     <runner>_runs        job_id, scheduled_for, ran_at      -- the run finished
     <runner>_run_errors  job_id, scheduled_for, detail, at  -- the run was given up on
+    <runner>_run_starts  job_id, scheduled_for, started_at  -- the run began (DEB's ADR-032)
+
+The start is what lets DEB say how long a run took and see one that is still going. A slot that begins
+again (a failed digest made up by catch-up) has one start, the latest; DEB reads a start later than the
+last end as a new attempt.
 
 A run is the slot it was due for (the daily digest due today at the channel's `daily_digest_time`), not the
 moment it ran, so a digest that goes out late through catch-up is the same run as the one that was due.
@@ -50,11 +55,13 @@ class RunLog:
         self._db = db_path
         self._finished = f"{stem}_runs"
         self._failed = f"{stem}_run_errors"
+        self._starts = f"{stem}_run_starts"
         self._say = log
 
     def create(self) -> None:
-        """Make the two tables if they are not there. Done when the runner starts, so DEB can read them
-        before the first run is recorded."""
+        """Make the three tables if they are not there. Done when the runner starts, so DEB can read
+        them before the first run is recorded, and a database made before starts were kept gets its
+        table."""
         with closing(sqlite3.connect(self._db)) as conn:
             conn.execute(
                 f"CREATE TABLE IF NOT EXISTS {self._finished} "
@@ -64,6 +71,11 @@ class RunLog:
             conn.execute(
                 f"CREATE TABLE IF NOT EXISTS {self._failed} "
                 "(job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, detail TEXT NOT NULL, at TEXT NOT NULL, "
+                "PRIMARY KEY (job_id, scheduled_for))"
+            )
+            conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {self._starts} "
+                "(job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, started_at TEXT NOT NULL, "
                 "PRIMARY KEY (job_id, scheduled_for))"
             )
             conn.commit()
@@ -80,21 +92,30 @@ class RunLog:
         An unknown `kind` is a mistake in the code and raises; nothing else does."""
         job, due = _slot(kind, config, now or datetime.now(timezone.utc))
         at = (now or datetime.now(timezone.utc)).isoformat()
+        if failure is None:
+            statement = f"INSERT OR REPLACE INTO {self._finished} (job_id, scheduled_for, ran_at) VALUES (?, ?, ?)"
+            self._write(job, "run", statement, (job, due.isoformat(), at))
+        else:
+            statement = (
+                f"INSERT OR REPLACE INTO {self._failed} (job_id, scheduled_for, detail, at) VALUES (?, ?, ?, ?)"
+            )
+            self._write(job, "run", statement, (job, due.isoformat(), _detail(failure), at))
+
+    def start(self, kind: str, config: ChannelConfig, *, now: datetime | None = None) -> None:
+        """Record that today's run of this kind has begun. Call it as the run starts, before its work.
+        An unknown `kind` is a mistake in the code and raises; nothing else does."""
+        job, due = _slot(kind, config, now or datetime.now(timezone.utc))
+        began = (now or datetime.now(timezone.utc)).isoformat()
+        statement = f"INSERT OR REPLACE INTO {self._starts} (job_id, scheduled_for, started_at) VALUES (?, ?, ?)"
+        self._write(job, "start", statement, (job, due.isoformat(), began))
+
+    def _write(self, job: str, what: str, statement: str, values: tuple) -> None:
         try:
             with closing(sqlite3.connect(self._db)) as conn:
-                if failure is None:
-                    conn.execute(
-                        f"INSERT OR REPLACE INTO {self._finished} (job_id, scheduled_for, ran_at) VALUES (?, ?, ?)",
-                        (job, due.isoformat(), at),
-                    )
-                else:
-                    conn.execute(
-                        f"INSERT OR REPLACE INTO {self._failed} (job_id, scheduled_for, detail, at) VALUES (?, ?, ?, ?)",
-                        (job, due.isoformat(), _detail(failure), at),
-                    )
+                conn.execute(statement, values)
                 conn.commit()
         except (sqlite3.Error, OSError) as error:
-            self._say(f"[run-log] the {job} run could not be recorded -- {type(error).__name__}: {error}")
+            self._say(f"[run-log] the {job} {what} could not be recorded -- {type(error).__name__}: {error}")
 
 
 def _slot(kind: str, config: ChannelConfig, now: datetime):

@@ -219,3 +219,39 @@ def test_if_before_fails_nothing_is_published_this_tick(db_path):
         run_missed_publishing(_config(), None, None, db_path=db_path, now=at(THURSDAY, 20, 0),
                               daily_job=lambda **kw: ran.append(1), weekly_job=lambda **kw: ran.append(1), before=down)
     assert ran == []
+
+
+# --- the optional `started` hook (when each made-up run begins, for the run record) ------
+
+def _result():
+    return type("R", (), {"date": "d", "status": "published", "detail": ""})()
+
+
+def test_started_is_told_the_kind_just_before_each_job_that_runs(db_path):
+    order = []
+    run_missed_publishing(
+        _config(), None, None, db_path=db_path, now=at(FRIDAY, 20, 0),
+        daily_job=lambda **kw: order.append("daily job") or _result(),
+        weekly_job=lambda **kw: order.append("weekly job") or _result(),
+        before=lambda: order.append("before"), started=lambda kind: order.append(f"started {kind}"),
+    )
+    assert order == ["before", "started digest", "daily job", "started weekly", "weekly job"]
+
+
+def test_started_is_not_told_of_a_job_that_is_not_overdue(db_path):
+    told = []
+    run_missed_publishing(_config(), None, None, db_path=db_path, now=at(THURSDAY, 12, 0),
+                          started=told.append)
+    assert told == []
+
+
+def test_if_before_fails_started_is_not_told_either(db_path):
+    told = []
+
+    def down():
+        raise ConnectionError("no internet")
+
+    with pytest.raises(ConnectionError):
+        run_missed_publishing(_config(), None, None, db_path=db_path, now=at(THURSDAY, 20, 0),
+                              daily_job=lambda **kw: _result(), before=down, started=told.append)
+    assert told == []

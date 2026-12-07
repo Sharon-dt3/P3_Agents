@@ -97,11 +97,15 @@ def run_missed_publishing(
     daily_job=run_daily_digest_job,
     weekly_job=run_weekly_rollup_job,
     before=None,
+    started=None,
 ) -> list[tuple[str, object]]:
     """Runs whichever of today's daily digest / weekly roll-up is overdue and
     unsent. Returns [(kind, JobResult), ...] for what it ran (empty when
     nothing was overdue). A job that raises propagates: the caller logs it
-    and simply tries again on the next tick."""
+    and simply tries again on the next tick.
+
+    `started(kind)`, when given, is told "digest" or "weekly" just before that job runs, so the
+    caller can note when the made-up run began (p1.run_log)."""
     ran: list[tuple[str, object]] = []
     kwargs = {"channel_id": config.channel_id, "config": config, "gateway": gateway,
               "publisher": publisher, "db_path": db_path}
@@ -112,7 +116,14 @@ def run_missed_publishing(
         # published this tick and the caller retries on the next one.
         before()
     if daily_due:
+        _tell(started, "digest")
         ran.append(("digest", daily_job(**kwargs)))
     if weekly_due:
+        _tell(started, "weekly")
         ran.append(("weekly", weekly_job(**kwargs)))
     return ran
+
+
+def _tell(started, kind: str) -> None:
+    if started is not None:
+        started(kind)

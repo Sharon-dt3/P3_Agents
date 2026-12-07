@@ -49,7 +49,7 @@ def rows(db: str, table: str) -> list[tuple]:
         return conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
 
 
-def test_each_runner_has_its_own_two_tables_named_after_it(db):
+def test_each_runner_has_its_own_three_tables_named_after_it(db):
     RunLog(db, "p1-agent-test").create()
     RunLog(db, "teams-agent-test").create()
 
@@ -57,8 +57,8 @@ def test_each_runner_has_its_own_two_tables_named_after_it(db):
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
     assert names == {
-        "p1_agent_test_runs", "p1_agent_test_run_errors",
-        "teams_agent_test_runs", "teams_agent_test_run_errors",
+        "p1_agent_test_runs", "p1_agent_test_run_errors", "p1_agent_test_run_starts",
+        "teams_agent_test_runs", "teams_agent_test_run_errors", "teams_agent_test_run_starts",
     }
 
 
@@ -142,3 +142,89 @@ def test_a_kind_it_does_not_know_is_a_mistake_in_the_code_and_is_not_hidden(db):
 
     with pytest.raises(KeyError):
         log.record("ingest", make_config(), now=COLOMBO_EVENING)
+
+
+# --- when a run began (ADR-032 in DEB): a third table, written as the run starts -----------
+
+LATER = datetime(2026, 12, 6, 12, 6, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("kind", "job", "due_hour_minute"),
+    [("digest", "daily-digest", "17:30"), ("weekly", "weekly-rollup", "17:45"), ("nudge", "nudge-and-escalation", "16:00")],
+)
+def test_a_start_is_recorded_for_the_slot_with_the_moment_it_began(db, kind, job, due_hour_minute):
+    log = RunLog(db, "p1-agent-test")
+    log.create()
+
+    log.start(kind, make_config(), now=COLOMBO_EVENING)
+
+    [(name, due, began)] = rows(db, "p1_agent_test_run_starts")
+    assert name == job
+    assert due == f"2026-12-06T{due_hour_minute}:00+05:30"
+    assert datetime.fromisoformat(began) == COLOMBO_EVENING
+    assert rows(db, "p1_agent_test_runs") == []  # a start is not a finished run
+
+
+def test_a_slot_that_begins_again_has_one_start_the_latest(db):
+    log = RunLog(db, "p1-agent-test")
+    log.create()
+
+    log.start("digest", make_config(), now=COLOMBO_EVENING)
+    log.start("digest", make_config(), now=LATER)
+
+    [(_job, _due, began)] = rows(db, "p1_agent_test_run_starts")
+    assert datetime.fromisoformat(began) == LATER
+
+
+def test_the_start_of_one_runner_is_not_the_start_of_the_other(db):
+    first, second = RunLog(db, "p1-agent-test"), RunLog(db, "teams-agent-test")
+    first.create()
+    second.create()
+
+    first.start("digest", make_config(), now=COLOMBO_EVENING)
+
+    assert rows(db, "teams_agent_test_run_starts") == []
+
+
+def test_a_start_does_not_disturb_the_finished_row_that_follows(db):
+    log = RunLog(db, "p1-agent-test")
+    log.create()
+
+    log.start("digest", make_config(), now=COLOMBO_EVENING)
+    log.record("digest", make_config(), now=LATER)
+
+    assert len(rows(db, "p1_agent_test_run_starts")) == 1
+    assert len(rows(db, "p1_agent_test_runs")) == 1
+
+
+def test_starting_never_raises_and_says_so_when_the_database_cannot_be_written(tmp_path):
+    said: list[str] = []
+    log = RunLog(str(tmp_path / "no" / "such" / "folder" / "live.db"), "p1-agent-test", log=said.append)
+
+    log.start("digest", make_config(), now=COLOMBO_EVENING)  # must not raise
+
+    assert any("start" in line and "could not be recorded" in line for line in said)
+
+
+def test_a_database_made_before_starts_gets_the_table_when_created_again(db):
+    with closing(sqlite3.connect(db)) as conn:  # what the runner made before this change
+        conn.execute(
+            "CREATE TABLE p1_agent_test_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, "
+            "ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))"
+        )
+        conn.execute("INSERT INTO p1_agent_test_runs VALUES ('daily-digest', 'due', 'ran')")
+        conn.commit()
+
+    RunLog(db, "p1-agent-test").create()
+
+    assert rows(db, "p1_agent_test_runs") == [("daily-digest", "due", "ran")]
+    assert rows(db, "p1_agent_test_run_starts") == []
+
+
+def test_a_kind_it_does_not_know_is_not_hidden_when_starting_either(db):
+    log = RunLog(db, "p1-agent-test")
+    log.create()
+
+    with pytest.raises(KeyError):
+        log.start("ingest", make_config(), now=COLOMBO_EVENING)

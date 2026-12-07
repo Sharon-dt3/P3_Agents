@@ -205,3 +205,124 @@ def test_the_time_it_ran_is_the_clock_time_with_its_timezone(stand):
     [(_job, _due, ran)] = rows(stand, "runs")
     assert datetime.fromisoformat(ran).tzinfo is not None
     assert abs((datetime.now(timezone.utc) - datetime.fromisoformat(ran)).total_seconds()) < 60
+
+
+# --- when each run began (DEB's ADR-032) ---------------------------------------------------
+
+def test_a_digest_leaves_its_start_before_its_work_and_its_finish_after(stand):
+    seen = {}
+
+    def job(**_):
+        seen["starts"], seen["finished"] = rows(stand, "run_starts"), rows(stand, "runs")
+        return ok()
+
+    stand.runner._run_with_retries("digest", job, {"config": make_config()})
+
+    [(name, due, began)] = seen["starts"]
+    assert (name, due.endswith("T17:30:00+05:30")) == ("daily-digest", True)
+    assert seen["finished"] == []  # when the work began, nothing had finished
+    assert abs((datetime.now(timezone.utc) - datetime.fromisoformat(began)).total_seconds()) < 60
+    assert len(rows(stand, "runs")) == 1
+
+
+def test_the_retries_of_one_digest_are_one_start_not_one_for_each_attempt(stand, monkeypatch):
+    starts = []
+    monkeypatch.setattr(stand.runner._RUN_LOG, "start", lambda *a, **k: starts.append(a))
+
+    stand.runner._run_with_retries("digest", boom, {"config": make_config()})
+
+    assert len(starts) == 1
+
+
+def test_a_job_that_gives_up_still_has_its_start_beside_the_failed_row(stand):
+    stand.runner._run_with_retries("digest", boom, {"config": make_config()})
+
+    assert len(rows(stand, "run_starts")) == 1
+    assert len(rows(stand, "run_errors")) == 1
+
+
+def test_the_weekly_roll_up_is_started_under_its_own_name(stand):
+    stand.runner._run_with_retries("weekly", ok, {"config": make_config()})
+
+    assert [r[0] for r in rows(stand, "run_starts")] == ["weekly-rollup"]
+
+
+def test_a_catch_up_notes_its_start_just_before_the_digest_it_sends(stand, monkeypatch):
+    def overdue(*, started, **_):
+        assert rows(stand, "run_starts") == []
+        started("digest")
+        assert len(rows(stand, "run_starts")) == 1 and rows(stand, "runs") == []
+        return [("digest", ok())]
+
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", overdue)
+
+    stand.runner._catch_up(config=make_config())
+
+    assert [r[0] for r in rows(stand, "run_starts")] == ["daily-digest"]
+    assert [r[0] for r in rows(stand, "runs")] == ["daily-digest"]
+
+
+def test_a_catch_up_with_nothing_overdue_notes_no_start(stand, monkeypatch):
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", lambda **kw: [])
+
+    stand.runner._catch_up(config=make_config())
+
+    assert rows(stand, "run_starts") == []
+
+
+def test_a_digest_made_up_after_a_failed_one_begins_again_after_the_failure(stand, monkeypatch):
+    stand.runner._run_with_retries("digest", boom, {"config": make_config()})
+    [(_n, _d, first)] = rows(stand, "run_starts")
+    [(_n, _d, _detail, failed_at)] = rows(stand, "run_errors")
+
+    def overdue(*, started, **_):
+        started("digest")
+        return [("digest", ok())]
+
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", overdue)
+    stand.runner._catch_up(config=make_config())
+
+    [(_n, _d, second)] = rows(stand, "run_starts")
+    assert second >= first
+    assert datetime.fromisoformat(second) >= datetime.fromisoformat(failed_at)
+
+
+def test_a_nudge_tick_notes_its_start_even_if_it_then_fails(stand, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("the people list could not be read")
+
+    _tick(stand, monkeypatch, nudge=broken)
+
+    assert [r[0] for r in rows(stand, "run_starts")] == ["nudge-and-escalation"]
+    assert len(rows(stand, "run_errors")) == 1
+
+
+def test_a_nudge_tick_that_could_not_load_its_config_notes_no_start(stand, monkeypatch):
+    class _Broken:
+        def get_effective_config(self, *args, **kwargs):
+            raise RuntimeError("config store unreachable")
+
+    monkeypatch.setattr(stand.runner, "ChannelConfigStore", _Broken)
+
+    stand.runner._run_nudges_and_escalations(publisher=None, db_path=stand.db)
+
+    assert rows(stand, "run_starts") == []
+
+
+def test_without_a_run_log_no_start_is_noted_and_the_job_runs(stand, monkeypatch):
+    monkeypatch.setattr(stand.runner, "_RUN_LOG", None)
+    ran = []
+
+    stand.runner._run_with_retries("digest", lambda **kw: ran.append(1) or ok(), {"config": make_config()})
+
+    assert ran == [1]
+
+
+def test_a_start_that_cannot_be_written_does_not_stop_the_digest(stand, monkeypatch):
+    monkeypatch.setattr(stand.runner, "_RUN_LOG", RunLog("/no/such/folder/live.db", "p1-agent-test", log=stand.lines.append))
+    sent = []
+
+    stand.runner._run_with_retries("digest", lambda **kw: sent.append(1) or ok(), {"config": make_config()})
+
+    assert sent == [1]
+    assert any("start could not be recorded" in line for line in stand.lines)

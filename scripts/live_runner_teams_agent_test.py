@@ -307,6 +307,7 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
         _log("[escalation] SKIPPED -- config load failed this tick")
         return
 
+    _record_start("nudge", config)
     failure: Exception | None = None  # the first thing that went wrong in this tick, for the run record
     try:
         nudge_results = run_nudge_job(CHANNEL_ID, config, publisher, day=today, db_path=db_path)
@@ -373,8 +374,15 @@ def _record_run(kind: str, config, failure: BaseException | None = None) -> None
         _RUN_LOG.record(kind, config, failure=failure)
 
 
+def _record_start(kind: str, config) -> None:
+    """Note that today's run of this kind has begun, before its work (p1.run_log). Never raises."""
+    if _RUN_LOG is not None and config is not None:
+        _RUN_LOG.start(kind, config)
+
+
 def _run_with_retries_locked(label: str, job, kwargs) -> None:
     last: Exception | None = None
+    _record_start(label, kwargs.get("config"))  # once for the run, not for each attempt
     for attempt in range(1, _JOB_ATTEMPTS + 1):
         try:
             if _PRE_PUBLISH_REFRESH is not None:
@@ -402,7 +410,9 @@ def _catch_up(**kwargs) -> None:
     is logged and simply retried on the next tick."""
     with _publishing_lock:
         try:
-            for kind, result in run_missed_publishing(**kwargs, before=_PRE_PUBLISH_REFRESH):
+            for kind, result in run_missed_publishing(
+                **kwargs, before=_PRE_PUBLISH_REFRESH, started=lambda kind: _record_start(kind, kwargs.get("config"))
+            ):
                 _log(f"[catch-up] {kind} {result.date}: {result.status} -- {result.detail}")
                 _record_run(kind, kwargs.get("config"))
         except Exception as exc:  # noqa: BLE001
