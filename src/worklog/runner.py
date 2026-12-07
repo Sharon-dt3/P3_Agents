@@ -84,6 +84,7 @@ class RunLedger:
         self._path = str(db_path)
         with closing(sqlite3.connect(self._path)) as conn:
             conn.execute("CREATE TABLE IF NOT EXISTS worklog_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))")
+            conn.execute("CREATE TABLE IF NOT EXISTS worklog_run_starts (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, started_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))")
             conn.execute("CREATE TABLE IF NOT EXISTS worklog_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             row = conn.execute("SELECT value FROM worklog_meta WHERE key = 'armed_at'").fetchone()
             if row is None:
@@ -99,6 +100,19 @@ class RunLedger:
         with closing(sqlite3.connect(self._path)) as conn:
             row = conn.execute("SELECT 1 FROM worklog_runs WHERE job_id = ? AND scheduled_for = ?", (job, scheduled_for.isoformat())).fetchone()
         return row is not None
+
+    def begin(self, job: str, scheduled_for: datetime, started_at: datetime) -> None:
+        """Note that a run has begun, for DEB (how long it took, and a run still going). A slot run again has one start, the
+        latest. Writing it must never be the reason a report is not made, so a failure is logged and nothing is raised."""
+        try:
+            with closing(sqlite3.connect(self._path)) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO worklog_run_starts (job_id, scheduled_for, started_at) VALUES (?, ?, ?)",
+                    (job, scheduled_for.isoformat(), started_at.isoformat()),
+                )
+                conn.commit()
+        except (sqlite3.Error, OSError) as error:
+            logger.warning("worklog start of %s could not be recorded: %s: %s", job, type(error).__name__, error)
 
     def record(self, job: str, scheduled_for: datetime, ran_at: datetime) -> None:
         with closing(sqlite3.connect(self._path)) as conn:
@@ -165,6 +179,7 @@ class Worker:
     def _execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool) -> JobResult:
         runtime = self._runtimes[project_id]
         config = runtime.config
+        self._ledger.begin(job_id(project_id, kind), self.scheduled_for(config, kind, day), self._now())
         if runtime.source is None:
             result = JobResult(project_id, day.isoformat(), job.FAILED, f"cannot run, nothing was posted: {runtime.problem}")
         else:
