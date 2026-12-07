@@ -346,3 +346,42 @@ def test_a_report_rejected_while_you_were_reading_it_is_refused_not_a_crash(db):
     result = approval.approve_and_send(pid, approver_id="a@example.invalid", publisher=publisher, db_path=db, refresher=rejected_meanwhile)
     assert result.outcome == approval.REFUSED and "rejected" in result.detail
     assert publisher.posts == []
+
+
+def test_settings_say_whether_the_name_is_accepted_without_naming_the_approvers(tmp_path):
+    cli_base(tmp_path, approvers=["lead@example.invalid", "other@example.invalid"])
+
+    code, accepted = cli(tmp_path, "--as", "Lead@example.invalid", "settings", "--project", "p")
+    _, refused = cli(tmp_path, "--as", "intruder@example.invalid", "settings", "--project", "p")
+    _, nameless = cli(tmp_path, "settings", "--project", "p")
+
+    assert code == 0
+    assert "2 named on the project's list" in accepted and "accepted as an approver: yes" in accepted
+    assert "NO" in refused and "NO" in nameless
+    assert "lead@example.invalid" not in accepted.lower() and "other@example.invalid" not in refused
+
+
+def test_settings_of_a_project_with_no_list_accept_anyone_who_names_themselves(tmp_path):
+    cli_base(tmp_path)
+
+    _, text = cli(tmp_path, "--as", "anyone", "settings", "--project", "p")
+
+    assert "anyone who names themselves" in text and "accepted as an approver: yes" in text
+
+
+def test_settings_need_no_database_and_change_nothing(tmp_path):
+    cli_base(tmp_path, approvers=["lead@example.invalid"])
+    (tmp_path / "data" / "worklog.db").unlink()
+
+    code, _ = cli(tmp_path, "--as", "lead@example.invalid", "settings", "--project", "p")
+
+    assert code == 0
+    assert not (tmp_path / "data" / "worklog.db").exists()
+
+
+def test_settings_of_a_project_that_is_not_found_say_so(tmp_path):
+    cli_base(tmp_path)
+
+    code, text = cli(tmp_path, "--as", "x", "settings", "--project", "nope")
+
+    assert code == 2 and "project file was not found" in text
