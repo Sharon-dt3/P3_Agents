@@ -72,6 +72,12 @@ def _save_cache_if_changed(cache: msal.SerializableTokenCache, cache_path: Path)
         cache_path.write_text(cache.serialize())
 
 
+NETWORK_TIMEOUT_SECONDS = 20.0
+"""How long one call to Microsoft may take to connect and to answer. MSAL's own default is no limit at all: on 8 Dec
+2026 a connection that dropped left a refresh waiting in a TLS handshake for ten hours in the other copy of P1, and
+nothing could get a token. With a limit the call fails and the next poll tries again."""
+
+
 def get_access_token(
     *,
     tenant_id: str,
@@ -91,7 +97,10 @@ def get_access_token(
     """
     cache = _load_cache(cache_path)
     app = app_factory(
-        client_id, authority=f"https://login.microsoftonline.com/{tenant_id}", token_cache=cache,
+        client_id,
+        authority=f"https://login.microsoftonline.com/{tenant_id}",
+        token_cache=cache,
+        timeout=NETWORK_TIMEOUT_SECONDS,
     )
 
     accounts = app.get_accounts()
