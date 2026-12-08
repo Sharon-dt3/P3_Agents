@@ -103,6 +103,7 @@ from p1.standard_interface import (
     apply_mode,
     heartbeat_for,
     live_mode_problem,
+    progress_for,
     serve,
 )
 from p1.storage.db import get_connection, init_db
@@ -115,6 +116,15 @@ CHANNEL_ID = "19:ID3C8qqqxb40IRhNJ3xvts2BWAgRac3SxYwm9XyBEGM1@thread.tacv2"  # T
 RUNNER = "teams-agent-test"  # names this runner's heartbeat file for DEB
 
 INGEST_POLL_MINUTES = int(os.environ.get("INGEST_POLL_MINUTES", "5"))
+
+_progress = None
+"""Set by main(): touched when the runner starts and after each good read, so DEB can tell a runner that is alive
+but getting nothing done. Left unset in tests, which must never write the live file."""
+
+
+def _note_progress() -> None:
+    if _progress is not None:
+        _progress.beat()
 
 _DAY_NAMES = {
     "Mon": "mon", "Tue": "tue", "Wed": "wed", "Thu": "thu",
@@ -281,6 +291,7 @@ def _poll_ingest(*, tenant_id: str, client_id: str, team_id: str, gateway, db_pa
             tenant_id=tenant_id, client_id=client_id, team_id=team_id, gateway=gateway, db_path=db_path,
         )
         _sync_supabase_mirror(db_path)
+        _note_progress()  # only a read that got through: a skipped or failed one leaves the file to go stale
     except GraphAuthError as exc:
         _log(f"[ingest] SKIPPED -- {exc}")
     except Exception as exc:  # noqa: BLE001 -- a poll tick must never crash the scheduler thread
@@ -556,6 +567,9 @@ def main(argv: list[str] | None = None) -> int:
         misfire_grace_time=6 * 3600,
     )
 
+    global _progress  # noqa: PLW0603
+    _progress = progress_for(RUNNER, args.heartbeat_file)
+    _note_progress()  # begins now: a runner is judged from its start, not from before it
     scheduler.start()
     _log("Scheduler started. Ctrl+C to stop.")
     serve(scheduler, heartbeat_for(RUNNER, args.heartbeat_file), log=_log)

@@ -55,7 +55,7 @@ def test_a_repaired_cache_signs_a_runner_in_again(path):
     repair(path)
 
     class App:
-        def __init__(self, client_id, authority, token_cache):
+        def __init__(self, client_id, authority, token_cache, timeout=None):
             self.cache = token_cache
 
         def get_accounts(self):

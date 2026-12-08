@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+import requests
 
 from p1.adapters import graph_auth
 from p1.adapters.graph_auth import (
@@ -58,8 +59,9 @@ class FakeApp:
 def factory(**options):
     made = []
 
-    def make(client_id, authority, token_cache):
+    def make(client_id, authority, token_cache, timeout=None):
         app = FakeApp(token_cache, **options)
+        app.timeout = timeout
         made.append(app)
         return app
 
@@ -202,6 +204,27 @@ def test_the_lock_is_released_even_when_the_call_fails(tmp_path):
     with exclusive_access(path, wait_seconds=0.2):  # would raise if the failed call had kept it
         pass
 
+
+
+# ------------------------------------------------------------------------------ a dropped connection cannot freeze a runner
+
+
+def test_every_call_to_microsoft_has_a_time_limit(cache):
+    """MSAL waits for ever by default; on 8 Dec 2026 one call waited ten hours in a TLS handshake while holding the lock."""
+    app = factory()
+    token(cache, app)
+    assert app.made[0].timeout == graph_auth.NETWORK_TIMEOUT_SECONDS
+    assert 0 < graph_auth.NETWORK_TIMEOUT_SECONDS <= 30
+
+
+def test_a_call_that_times_out_fails_and_lets_the_other_runner_in(cache):
+    def timed_out(c):
+        raise requests.exceptions.ConnectTimeout("handshake did not finish")
+
+    with pytest.raises(requests.exceptions.ConnectTimeout):
+        token(cache, factory(silent=timed_out))
+
+    assert token(cache, factory(), lock_wait_seconds=0.2) == "access-token"  # the lock was released
 
 # ------------------------------------------------------------------------------ a damaged file is named, not mistaken
 

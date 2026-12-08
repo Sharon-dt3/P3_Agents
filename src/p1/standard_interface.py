@@ -59,6 +59,14 @@ def heartbeat_for(runner: str, override: Path | None) -> Heartbeat:
     return Heartbeat(override or HEARTBEAT_FOLDER / f"{runner}.beat")
 
 
+def progress_for(runner: str, override: Path | None) -> Heartbeat:
+    """The progress file of one runner: `data/heartbeat/<runner>.ingest`, or beside the heartbeat file the caller
+    chose. The heartbeat says the scheduler is alive; this one is touched when the runner starts and after each
+    good read of its channel, so it goes stale when the runner is alive but getting nothing done (8 Dec 2026: ten
+    hours with a fresh heartbeat and no read). DEB's manifest names it as the agent's `progress`."""
+    return Heartbeat(override.with_suffix(".ingest") if override else HEARTBEAT_FOLDER / f"{runner}.ingest")
+
+
 def serve(
     scheduler: object, heartbeat: Heartbeat, *, log: Callable[[str], None], sleep: Callable[[float], None] = time.sleep
 ) -> None:

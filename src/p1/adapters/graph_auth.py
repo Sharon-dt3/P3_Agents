@@ -66,6 +66,11 @@ GRAPH_SCOPES = [
 # Repo-root-relative, matching every other script's own data/*.db convention.
 DEFAULT_CACHE_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" / "graph_token_cache.bin"
 
+NETWORK_TIMEOUT_SECONDS = 20.0
+"""How long one call to Microsoft may take to connect and to answer. MSAL's own default is no limit at all: on 8 Dec
+2026 a connection that dropped left a refresh waiting in a TLS handshake for ten hours, holding the cache lock, so
+neither runner could get a token. With a limit the call fails, the lock is released and the next poll tries again."""
+
 LOCK_WAIT_SECONDS = 60.0
 """How long one runner waits for another to finish refreshing the shared cache. A silent refresh is one
 network call, so this is generous; if it runs out the poll is skipped and tried again next interval."""
@@ -188,7 +193,10 @@ def get_access_token(
     with exclusive_access(cache_path, lock_wait_seconds):
         cache = _load_cache(cache_path)
         app = app_factory(
-            client_id, authority=f"https://login.microsoftonline.com/{tenant_id}", token_cache=cache,
+            client_id,
+            authority=f"https://login.microsoftonline.com/{tenant_id}",
+            token_cache=cache,
+            timeout=NETWORK_TIMEOUT_SECONDS,
         )
 
         accounts = app.get_accounts()

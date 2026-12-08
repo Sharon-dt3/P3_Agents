@@ -246,3 +246,56 @@ def test_the_online_copy_is_off_when_no_address_is_set(monkeypatch, name):
     monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://stand-in.invalid/db")
     live._sync_supabase_mirror("p1.db")
     assert copied == [{"sqlite_path": "p1.db"}]
+
+
+# ---- the progress file DEB reads to tell a runner that is alive from one that is getting work done (8 Dec 2026)
+
+
+@pytest.fixture(params=["live_runner_p1_agent_test", "live_runner_teams_agent_test"])
+def progressing(request, monkeypatch, tmp_path):
+    live = importlib.import_module(request.param)
+    monkeypatch.setattr(live, "_log", lambda line: None)
+    monkeypatch.setattr(live, "_sync_supabase_mirror", lambda db: None)
+    monkeypatch.setattr(live, "_progress", live.progress_for("x", tmp_path / "x.beat"))
+    return live, tmp_path / "x.ingest"
+
+
+def _poll(live):
+    live._poll_ingest(tenant_id="t", client_id="c", team_id="x", gateway=None, db_path="db")
+
+
+def test_a_good_read_touches_the_progress_file_even_when_nothing_new_came(progressing, monkeypatch):
+    live, file = progressing
+    monkeypatch.setattr(live, "_ingest_and_classify", lambda **kwargs: None)  # "0 new message(s)" is still a read
+
+    _poll(live)
+
+    assert file.is_file()
+
+
+@pytest.mark.parametrize("failure", ["denied", "down"])
+def test_a_skipped_or_failed_read_leaves_the_progress_file_to_go_stale(progressing, monkeypatch, failure):
+    live, file = progressing
+
+    def broken(**kwargs):
+        raise live.GraphAuthError("busy") if failure == "denied" else ConnectionError("down")
+
+    monkeypatch.setattr(live, "_ingest_and_classify", broken)
+
+    _poll(live)
+
+    assert not file.exists()
+
+
+def test_a_runner_that_never_set_its_progress_file_writes_none(monkeypatch, tmp_path):
+    """Tests and --once never set it, so they can never write the live file under data/heartbeat."""
+    live = importlib.import_module("live_runner_p1_agent_test")
+    monkeypatch.setattr(live, "_log", lambda line: None)
+    monkeypatch.setattr(live, "_sync_supabase_mirror", lambda db: None)
+    monkeypatch.setattr(live, "_ingest_and_classify", lambda **kwargs: None)
+    monkeypatch.setattr(live, "_progress", None)
+    monkeypatch.chdir(tmp_path)
+
+    _poll(live)
+
+    assert list(tmp_path.iterdir()) == []

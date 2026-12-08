@@ -25,6 +25,7 @@ from p1.standard_interface import (
     add_arguments,
     apply_mode,
     heartbeat_for,
+    progress_for,
     live_mode_problem,
     serve,
 )
@@ -119,6 +120,12 @@ def test_each_runner_has_its_own_heartbeat_file_unless_one_is_chosen(tmp_path):
     assert heartbeat_for("p1-agent-test", None).path == Path("data/heartbeat/p1-agent-test.beat")
     assert heartbeat_for("teams-agent-test", None).path != heartbeat_for("p1-agent-test", None).path
     assert heartbeat_for("p1-agent-test", tmp_path / "mine.beat").path == tmp_path / "mine.beat"
+
+
+def test_each_runner_has_its_own_progress_file_beside_its_heartbeat(tmp_path):
+    assert progress_for("p1-agent-test", None).path == Path("data/heartbeat/p1-agent-test.ingest")
+    assert progress_for("teams-agent-test", None).path != progress_for("p1-agent-test", None).path
+    assert progress_for("p1-agent-test", tmp_path / "mine.beat").path == tmp_path / "mine.ingest"
 
 
 class _Thread:
