@@ -46,6 +46,7 @@ from worklog.config import (
     ProjectConfig,
 )
 from worklog.job import JobResult, Publisher
+from worklog.readiness_export import EXPORT_TIME, ReadinessExporter
 from worklog.sources.base import WorkRecordSource
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ DEFAULT_CATCH_UP_HOURS = 72
 HEALTH_CHECK_MINUTES = 10
 HOLD_AFTER_HOURS = 6
 RETRY_MINUTES = 10  # how often a running worker looks for a report that is due and not done: it failed, or the machine slept through its time
+READINESS_START_DELAY = timedelta(seconds=30)  # a worker that starts with no recent readiness file writes one this long after it starts
 RETRY_GRACE = timedelta(minutes=5)  # a report this fresh is left to its own scheduled run, which may still be under way
 DONE_STATUSES = frozenset(
     {job.PUBLISHED, job.AWAITING_APPROVAL, job.REJECTED_STATUS, job.ALREADY_PUBLISHED, job.SKIPPED_NON_WORKING_DAY}
@@ -347,9 +349,10 @@ class Worker:
             logger.exception("worklog health check failed")
             return []
 
-    def scheduler(self, *, retry_missed: bool = True) -> BackgroundScheduler:
+    def scheduler(self, *, retry_missed: bool = True, readiness: ReadinessExporter | None = None) -> BackgroundScheduler:
         """A scheduler with a daily and a weekly job per project, each in its project's timezone, and (unless `retry_missed` is off) the timer that
-        retries what failed or was slept through. Not started: the caller starts it."""
+        retries what failed or was slept through. With `readiness`, also the daily export for DEB's data-readiness panel (see add_readiness_export).
+        Not started: the caller starts it."""
         scheduler = BackgroundScheduler()
         configs = [rt.config for rt in self._runtimes.values()]
         add_scheduled_jobs(
@@ -372,7 +375,20 @@ class Worker:
                 self.retry_missed, "interval", minutes=RETRY_MINUTES, id="worklog_retry", coalesce=True, max_instances=1,
                 misfire_grace_time=HOLD_AFTER_HOURS * 3600,  # after a sleep it runs at once, not at the next interval
             )
+        if readiness is not None:
+            self.add_readiness_export(scheduler, readiness)
         return scheduler
+
+    def add_readiness_export(self, scheduler: BackgroundScheduler, exporter: ReadinessExporter) -> None:
+        """The export runs on its own job, apart from every report: daily at EXPORT_TIME in the Azure DevOps project's timezone (and, if the machine was asleep
+        then, as soon as it wakes), and shortly after a start that finds no recent file. It shares nothing with the report jobs but the sign-in's connection."""
+        scheduler.add_job(
+            exporter.export, "cron", hour=EXPORT_TIME.hour, minute=EXPORT_TIME.minute, timezone=exporter.timezone, id="worklog_readiness",
+            coalesce=True, max_instances=1, misfire_grace_time=18 * 3600,
+        )
+        now = self._now()
+        if exporter.is_stale(now):
+            scheduler.add_job(exporter.export, "date", run_date=now + READINESS_START_DELAY, id="worklog_readiness_start", misfire_grace_time=HOLD_AFTER_HOURS * 3600)
 
     def describe(self) -> list[str]:
         return self.describe_runtimes(list(self._runtimes.values()))

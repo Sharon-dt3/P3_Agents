@@ -15,10 +15,13 @@ where it was; DEB says how old it is.
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -43,7 +46,12 @@ FIELDS = [
     ORIGINAL_ESTIMATE,
     REMAINING_WORK,
 ]
+logger = logging.getLogger(__name__)
+
 VERSION = "1"
+DEFAULT_WINDOW_DAYS = 28
+EXPORT_TIME = time(6, 0)  # when the worker writes the export each day, in the Azure DevOps project's timezone
+STALE_AFTER = timedelta(hours=20)  # a worker that starts with an older (or no) file writes a new one at once
 DEFAULT_KINDS = ("Task", "Bug")
 """The work item types the readiness export covers unless told otherwise. Azure DevOps does not use an estimate or an owner on an Epic, a Feature or a User Story, so counting them
 would report as "not recorded" what the tracker never expected to hold (decided 10 Dec 2026). The command can still export every type."""
@@ -108,6 +116,15 @@ def _hours(value: Any) -> float | None:
 class AzureDevOpsReadinessReader(AzureDevOpsActivityReader):
     """Reads work items and time for the export. Raises SourceError when Azure DevOps cannot be read, so a half-read organisation is never exported as if it were all
     of it; a project the token cannot open is listed in `problems` and left out."""
+
+    @classmethod
+    def of(cls, reader: AzureDevOpsActivityReader) -> AzureDevOpsReadinessReader:
+        """A readiness reader that signs in as the given activity reader does, so the worker needs no second credential."""
+        return cls(reader._client, reader._s)
+
+    @property
+    def timezone(self) -> str:
+        return self._s.timezone
 
     def read_readiness(self, *, now: datetime, window_days: int, kinds: tuple[str, ...] = ()) -> ReadinessData:
         try:
@@ -214,3 +231,79 @@ def write_readiness_database(path: Path, data: ReadinessData) -> None:
     finally:
         db.close()
     os.replace(temporary, path)
+
+
+class ReadinessExporter:
+    """The daily export the worker runs (step 163). It only reads Azure DevOps and writes the one file; it posts nothing, touches no proposal, ledger or alert, and
+    never raises, so it cannot stop or delay a report. A run that fails is logged and leaves the last file where it was (DEB says how old that is)."""
+
+    def __init__(
+        self,
+        readers: list[AzureDevOpsReadinessReader],
+        path: Path,
+        *,
+        window_days: int = DEFAULT_WINDOW_DAYS,
+        kinds: tuple[str, ...] = DEFAULT_KINDS,
+        now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        if not readers:
+            raise ValueError("an export needs at least one Azure DevOps reader")
+        self._readers = readers
+        self.path = path
+        self.timezone = readers[0].timezone
+        self._window_days = window_days
+        self._kinds = kinds
+        self._now = now_fn
+        self._running = threading.Lock()
+
+    @classmethod
+    def from_sources(cls, sources: Iterable[object], path: Path, **options: Any) -> ReadinessExporter | None:
+        """An exporter over the Azure DevOps readers among the worker's sources (sharing their sign-in), or None when it has none."""
+        readers = [AzureDevOpsReadinessReader.of(source) for source in sources if isinstance(source, AzureDevOpsActivityReader)]
+        return cls(readers, path, **options) if readers else None
+
+    def is_stale(self, now: datetime | None = None) -> bool:
+        """True when there is no file or it was written more than STALE_AFTER ago."""
+        try:
+            written = datetime.fromtimestamp(self.path.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            return True
+        return (now or self._now()) - written > STALE_AFTER
+
+    def export(self) -> str:
+        """Read and write once. Returns one line saying what happened (counts only: no name and no title). Never raises."""
+        if not self._running.acquire(blocking=False):
+            return "an export is already running"
+        try:
+            data = self._read()
+            write_readiness_database(self.path, data)
+            line = f"readiness export: {len(data.items)} work items and {len(data.effort)} days of time written to {self.path.name}"
+            logger.info(line)
+            for problem in data.problems:
+                logger.warning("readiness export is not complete: %s", problem)
+            return line
+        except SourceError as exc:
+            line = f"readiness export failed, the last file is unchanged: {exc}"
+        except Exception:
+            logger.exception("readiness export raised")
+            return "readiness export failed, the last file is unchanged (see the log)"
+        finally:
+            self._running.release()
+        logger.warning(line)
+        return line
+
+    def _read(self) -> ReadinessData:
+        """Every reader's data in one export; a project two readers both cover is taken from the first, so the file never holds it twice."""
+        now = self._now()
+        taken: set[str] = set()
+        items: list[ReadinessItem] = []
+        effort: list[ReadinessEffort] = []
+        problems: list[str] = []
+        for reader in self._readers:
+            data = reader.read_readiness(now=now, window_days=self._window_days, kinds=self._kinds)
+            fresh = {i.project for i in data.items} - taken
+            items += [i for i in data.items if i.project in fresh]
+            effort += [e for e in data.effort if e.project not in taken]
+            problems += data.problems
+            taken |= fresh | {e.project for e in data.effort}
+        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems)

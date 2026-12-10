@@ -27,6 +27,7 @@ from worklog.config import ConfigError, load_project_config
 from worklog.http import HttpClient
 from worklog.readiness_export import (
     DEFAULT_KINDS,
+    DEFAULT_WINDOW_DAYS,
     AzureDevOpsReadinessReader,
     write_readiness_database,
 )
@@ -40,7 +41,7 @@ DEFAULT_OUT = _REPO_ROOT / "data" / "readiness.db"
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write the work-item facts DEB's data-readiness panel counts (read-only).")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="the project file that names the organisation, projects and timezone")
-    parser.add_argument("--days", type=int, default=28, help="how many days of time recorded to write, ending today (default 28)")
+    parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS, help=f"how many days of time recorded to write, ending today (default {DEFAULT_WINDOW_DAYS})")
     parser.add_argument("--kind", action="append", default=[], metavar="TYPE", help=f"only this work item type (repeat for several); default: {' and '.join(DEFAULT_KINDS)}")
     parser.add_argument("--all-kinds", action="store_true", help="every work item type, including those that carry no estimate or owner in Azure DevOps (Epic, Feature, User Story)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="where to write the file (default: data/readiness.db)")
