@@ -44,6 +44,9 @@ FIELDS = [
     REMAINING_WORK,
 ]
 VERSION = "1"
+DEFAULT_KINDS = ("Task", "Bug")
+"""The work item types the readiness export covers unless told otherwise. Azure DevOps does not use an estimate or an owner on an Epic, a Feature or a User Story, so counting them
+would report as "not recorded" what the tracker never expected to hold (decided 10 Dec 2026). The command can still export every type."""
 
 SCHEMA = """
 CREATE TABLE readiness_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

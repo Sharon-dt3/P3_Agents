@@ -225,7 +225,7 @@ def test_the_command_writes_the_file_and_prints_counts_only(monkeypatch: pytest.
 
     printed = capsys.readouterr().out
     assert code == 0
-    assert "Wrote 3 work items in 1 project(s)" in printed
+    assert "Wrote 3 work items (Task, Bug) in 1 project(s)" in printed
     assert "Ann Lee" not in printed and "Plan" not in printed  # no name and no title
     with sqlite3.connect(out) as db:
         assert db.execute("SELECT COUNT(*) FROM readiness_items").fetchone() == (3,)
@@ -241,3 +241,42 @@ def test_the_command_that_cannot_read_leaves_the_last_file_alone(monkeypatch: py
     assert code == 1
     assert "nothing written" in capsys.readouterr().out
     assert out.read_bytes() == before
+
+
+MIXED = {"Alpha": {1: item(title="A task", kind="Task", assigned=ANN, estimate=2), 2: item(title="A bug", kind="Bug", state="Active", assigned=ANN, estimate=1),
+                   3: item(title="A story", kind="User Story", state="Active"), 4: item(title="An epic", kind="Epic", state="Active")}}
+
+
+def kinds_written(out: Path) -> list[str]:
+    with sqlite3.connect(out) as db:
+        return sorted(row[0] for row in db.execute("SELECT DISTINCT kind FROM readiness_items"))
+
+
+def test_by_default_only_tasks_and_bugs_are_exported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run_script(monkeypatch, tmp_path, FakeOrg(MIXED))
+
+    assert code == 0
+    assert kinds_written(out) == ["Bug", "Task"]  # a story or an epic carries no estimate or owner in Azure DevOps
+    assert "(Task, Bug)" in capsys.readouterr().out
+
+
+def test_every_type_can_still_be_exported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    code, out = run_script(monkeypatch, tmp_path, FakeOrg(MIXED), "--all-kinds")
+
+    assert code == 0
+    assert kinds_written(out) == ["Bug", "Epic", "Task", "User Story"]
+
+
+def test_a_chosen_type_replaces_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    code, out = run_script(monkeypatch, tmp_path, FakeOrg(MIXED), "--kind", "User Story")
+
+    assert code == 0
+    assert kinds_written(out) == ["User Story"]
+
+
+def test_all_kinds_and_a_chosen_kind_together_are_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run_script(monkeypatch, tmp_path, FakeOrg(MIXED), "--all-kinds", "--kind", "Task")
+
+    assert code == 2
+    assert not out.exists()
+    assert "cannot be used together" in capsys.readouterr().out
