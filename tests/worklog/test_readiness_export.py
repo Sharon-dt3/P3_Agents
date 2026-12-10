@@ -161,8 +161,8 @@ def test_the_file_has_the_standard_tables_and_is_replaced_whole(tmp_path: Path) 
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         meta = dict(db.execute("SELECT key, value FROM readiness_meta"))
         count = db.execute("SELECT COUNT(*) FROM readiness_items").fetchone()[0]
-    assert tables == {"readiness_meta", "readiness_items", "readiness_effort"}
-    assert meta["version"] == "1" and meta["exported_at"].startswith("2026-10-22T08:00")
+    assert tables == {"readiness_meta", "readiness_items", "readiness_effort", "readiness_known", "readiness_capacity"}
+    assert meta["version"] == "2" and meta["exported_at"].startswith("2026-10-22T08:00")
     assert count == 5
     assert sorted(p.name for p in path.parent.iterdir()) == ["readiness.db"]  # no half-written file left behind
 

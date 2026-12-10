@@ -1,8 +1,10 @@
-"""The facts DEB's data-readiness panel counts (PL-15), written for DEB to read: for every Jira issue, its owner, estimate, remaining work, resolution date and last
-change, and for each person and day the time logged. Read-only against Jira; it writes one SQLite file in this agent's own folder, in the standard in DEB's
+"""The facts DEB's data-readiness panel counts (PL-15), written for DEB to read: for every Jira issue, its owner, estimate, remaining work, time spent, due date, start date, sprint, resolution date and
+last change, for each person and day the time logged, and (PL-16) what Jira recognises: the statuses of each project, its sprints and the people who can be assigned to it.
+Jira holds no capacity, so none is written. Read-only against Jira; it writes one SQLite file in this agent's own folder, in the standard in DEB's
 docs/READINESS_EXPORT.md, and nothing else. (The Azure DevOps agent writes the same file from its own tracker; the two are copies of one design.)
 
-What is written is what Jira holds, as it holds it. A missing value is written as missing (NULL), never filled in from another field: a closed date is the issue's own
+What is written is what Jira holds, as it holds it. A list Jira will not give (the account cannot read boards, say) is left out and named in `problems`, and DEB then says
+the check was not made, never that nothing was found. A start date is a custom field in Jira: the one named "Start date" is used, and where there is none the dates are written as missing. A missing value is written as missing (NULL), never filled in from another field: a closed date is the issue's own
 resolution date and not its last update or its creation, because a fallback would hide the very gap the panel exists to show. DEB decides what is counted and how it
 is worded. An estimate or remaining work of 0 is a value and stays 0.
 
@@ -32,14 +34,16 @@ from worklog.sources.jira import JiraSource, parse_jira_time
 
 logger = logging.getLogger(__name__)
 
-VERSION = "1"
+VERSION = "2"
 DEFAULT_WINDOW_DAYS = 28
 EXPORT_TIME = time(6, 0)  # when the worker writes the export each day, in Jira's project timezone
 LEFTOVER_AFTER = timedelta(hours=1)
 STALE_AFTER = timedelta(hours=20)  # a worker that starts with an older (or no) file writes a new one at once
 DEFAULT_KINDS: tuple[str, ...] = ()
 """The issue types the export covers unless told otherwise; empty means every type."""
-ISSUE_FIELDS = "summary,status,assignee,updated,resolutiondate,project,issuetype,timeoriginalestimate,timeestimate"
+ISSUE_FIELDS = "summary,status,assignee,updated,resolutiondate,project,issuetype,timeoriginalestimate,timeestimate,timespent,duedate"
+AGILE_API = "/rest/agile/1.0"
+PAGE = 100
 
 SCHEMA = """
 CREATE TABLE readiness_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -47,11 +51,14 @@ CREATE TABLE readiness_items (
     project TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
     state TEXT NOT NULL, done INTEGER NOT NULL, owner TEXT, estimate_hours REAL,
     remaining_hours REAL, closed_on TEXT, updated_on TEXT, url TEXT,
+    start_on TEXT, end_on TEXT, actual_hours REAL, sprint TEXT,
     PRIMARY KEY (project, item_id)
 );
 CREATE TABLE readiness_effort (
     project TEXT NOT NULL, person TEXT NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL
 );
+CREATE TABLE readiness_known (project TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL);
+CREATE TABLE readiness_capacity (project TEXT NOT NULL, person TEXT NOT NULL, hours REAL NOT NULL);
 """
 
 
@@ -69,6 +76,26 @@ class ReadinessItem:
     closed_on: date | None
     updated_on: date | None
     url: str
+    start_on: date | None = None
+    end_on: date | None = None
+    actual_hours: float | None = None
+    sprint: str | None = None
+    """The name of the sprint the issue is in (the active one when it is in several); None when it is in none."""
+
+
+@dataclass(frozen=True)
+class ReadinessKnown:
+    project: str
+    kind: str
+    """state, sprint or person."""
+    name: str
+
+
+@dataclass(frozen=True)
+class ReadinessCapacity:
+    project: str
+    person: str
+    hours: float
 
 
 @dataclass(frozen=True)
@@ -85,6 +112,8 @@ class ReadinessData:
     items: list[ReadinessItem]
     effort: list[ReadinessEffort]
     problems: list[str] = field(default_factory=list)
+    known: list[ReadinessKnown] = field(default_factory=list)
+    capacity: list[ReadinessCapacity] = field(default_factory=list)
 
 
 def _hours(seconds: Any) -> float | None:
@@ -96,6 +125,19 @@ def _hours(seconds: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return value / 3600 if value >= 0 else None
+
+
+def _plain_day(value: Any) -> date | None:
+    """A date Jira holds as a plain day (a due date, a start date), or None when it holds none."""
+    return date.fromisoformat(str(value)[:10]) if value else None
+
+
+def _sprint(value: Any) -> str | None:
+    """The sprint an issue is in: Jira lists every sprint it was in, the one it is in now being the active one, else the latest."""
+    sprints = [s for s in value or [] if isinstance(s, dict) and str(s.get("name") or "").strip()]
+    active = [s for s in sprints if str(s.get("state", "")).casefold() == "active"]
+    chosen = (active or sprints[-1:] or [None])[-1]
+    return str(chosen["name"]).strip() if chosen else None
 
 
 class JiraReadinessReader(JiraActivityReader):
@@ -125,7 +167,14 @@ class JiraReadinessReader(JiraActivityReader):
             raise SourceError("this Jira account can browse no projects")
         last_day = self._local(now)
         first_day = last_day - timedelta(days=window_days - 1)
-        items = [item for raw in self._search(f"project in ({', '.join(keys)}) ORDER BY created ASC", ISSUE_FIELDS) if (item := self._item(raw, names, kinds)) is not None]
+        problems: list[str] = []
+        start_field, sprint_field = self._custom_fields(problems)
+        fields = ",".join(part for part in (ISSUE_FIELDS, start_field, sprint_field) if part)
+        items = [
+            item
+            for raw in self._search(f"project in ({', '.join(keys)}) ORDER BY created ASC", fields)
+            if (item := self._item(raw, names, kinds, start_field, sprint_field)) is not None
+        ]
         entries = JiraSource(self._client, replace(self._s, project_keys=tuple(keys))).read("readiness", first_day, last_day).entries
         minutes: dict[tuple[str, str, date], int] = {}
         for entry in entries:
@@ -134,9 +183,73 @@ class JiraReadinessReader(JiraActivityReader):
                 key = (names[entry.project_key], person, entry.work_date)
                 minutes[key] = minutes.get(key, 0) + entry.minutes
         effort = [ReadinessEffort(project, person, day, total) for (project, person, day), total in sorted(minutes.items(), key=lambda kv: (kv[0][2], kv[0][1], kv[0][0]))]
-        return ReadinessData(now.astimezone(timezone.utc), items, effort)
+        known = [k for key in keys for k in self._known_of(key, names[key], problems)]
+        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems, known)
 
-    def _item(self, raw: dict[str, Any], names: dict[str, str], kinds: tuple[str, ...]) -> ReadinessItem | None:
+    def _optional(self, what: str, project: str, problems: list[str], url: str, params: dict[str, Any] | None = None) -> Any:
+        """A read DEB's checks can do without: when Jira will not answer it, the project is still exported and the gap is named."""
+        try:
+            return self._client.get_json(url, params=params or {})
+        except HttpError as exc:
+            if exc.status in (400, 401, 403, 404):
+                problems.append(f"{project}: {what} could not be read (HTTP {exc.status}), so DEB will not check against it")
+                return None
+            raise
+
+    def _custom_fields(self, problems: list[str]) -> tuple[str, str]:
+        """The ids of the custom fields that hold a start date and a sprint: Jira names them differently on every site, so they are found by what they are."""
+        listed = self._optional("the field list", "Jira", problems, f"{self._api}/field") or []
+        start = next((f["id"] for f in listed if f.get("custom") and str(f.get("name", "")).strip().casefold() == "start date"), "")
+        sprint = next((f["id"] for f in listed if f.get("custom") and str((f.get("schema") or {}).get("custom", "")).endswith("gh-sprint")), "")
+        return start, sprint
+
+    def _known_of(self, key: str, project: str, problems: list[str]) -> list[ReadinessKnown]:
+        """What Jira recognises in this project: the statuses of its issue types, its sprints and the people who can be assigned to it."""
+        found = [ReadinessKnown(project, "state", state) for state in self._statuses_of(key, project, problems)]
+        found += [ReadinessKnown(project, "sprint", name) for name in self._sprints_of(key, project, problems)]
+        found += [ReadinessKnown(project, "person", name) for name in self._people_of(key, project, problems)]
+        return found
+
+    def _statuses_of(self, key: str, project: str, problems: list[str]) -> list[str]:
+        kinds = self._optional("its statuses", project, problems, f"{self._api}/project/{quote(key)}/statuses") or []
+        return sorted({str(state["name"]) for kind in kinds for state in kind.get("statuses") or []}, key=str.casefold)
+
+    def _sprints_of(self, key: str, project: str, problems: list[str]) -> list[str]:
+        names: set[str] = set()
+        boards = self._pages("its boards", project, problems, f"{AGILE_API}/board", {"projectKeyOrId": key})
+        for board in boards:
+            # a kanban board has no sprints and says so with a 400: that board is simply left out
+            for sprint in self._pages("a board's sprints", project, [], f"{AGILE_API}/board/{board['id']}/sprint"):
+                names.add(str(sprint["name"]))
+        return sorted(names, key=str.casefold)
+
+    def _people_of(self, key: str, project: str, problems: list[str]) -> list[str]:
+        names: set[str] = set()
+        start = 0
+        while True:
+            page = self._optional("who can be assigned", project, problems, f"{self._api}/user/assignable/search", {"project": key, "startAt": start, "maxResults": PAGE})
+            for user in page or []:
+                name = str(user.get("displayName") or "").strip()
+                if name and user.get("accountType", "atlassian") == "atlassian":  # an app or a customer is not a person who can be given work
+                    names.add(name)
+            if not page or len(page) < PAGE:
+                return sorted(names, key=str.casefold)
+            start += len(page)
+
+    def _pages(self, what: str, project: str, problems: list[str], url: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Every value of a paged Jira Agile list; what Jira will not give is left out, as with the other optional reads."""
+        values: list[dict[str, Any]] = []
+        start = 0
+        while True:
+            page = self._optional(what, project, problems, url, {**(params or {}), "startAt": start, "maxResults": 50})
+            if not page:
+                return values
+            values += page["values"]
+            if page.get("isLast", True) or not page["values"]:
+                return values
+            start += len(page["values"])
+
+    def _item(self, raw: dict[str, Any], names: dict[str, str], kinds: tuple[str, ...], start_field: str = "", sprint_field: str = "") -> ReadinessItem | None:
         f = raw["fields"]
         kind = str((f.get("issuetype") or {}).get("name") or "").strip()
         if kinds and kind.casefold() not in kinds:
@@ -159,6 +272,10 @@ class JiraReadinessReader(JiraActivityReader):
             closed_on=self._local(parse_jira_time(resolved)) if resolved else None,
             updated_on=self._local(parse_jira_time(updated)) if updated else None,
             url=f"{self._s.base_url.rstrip('/')}/browse/{quote(key)}",
+            start_on=_plain_day(f.get(start_field)) if start_field else None,
+            end_on=_plain_day(f.get("duedate")),
+            actual_hours=_hours(f.get("timespent")),
+            sprint=_sprint(f.get(sprint_field)) if sprint_field else None,
         )
 
 
@@ -185,15 +302,18 @@ def write_readiness_database(path: Path, data: ReadinessData) -> None:
             db.executescript(SCHEMA)
             db.executemany("INSERT INTO readiness_meta VALUES (?, ?)", [("exported_at", data.exported_at.isoformat()), ("version", VERSION)])
             db.executemany(
-                "INSERT INTO readiness_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO readiness_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         i.project, i.item_id, i.title, i.kind, i.state, int(i.done), i.owner, i.estimate_hours, i.remaining_hours,
                         i.closed_on.isoformat() if i.closed_on else None, i.updated_on.isoformat() if i.updated_on else None, i.url,
+                        i.start_on.isoformat() if i.start_on else None, i.end_on.isoformat() if i.end_on else None, i.actual_hours, i.sprint,
                     )
                     for i in data.items
                 ],
             )
+            db.executemany("INSERT INTO readiness_known VALUES (?,?,?)", [(k.project, k.kind, k.name) for k in data.known])
+            db.executemany("INSERT INTO readiness_capacity VALUES (?,?,?)", [(c.project, c.person, c.hours) for c in data.capacity])
             db.executemany("INSERT INTO readiness_effort VALUES (?,?,?,?)", [(e.project, e.person, e.day.isoformat(), e.minutes) for e in data.effort])
     finally:
         db.close()
@@ -246,6 +366,8 @@ class ReadinessExporter:
             write_readiness_database(self.path, data)
             line = f"readiness export: {len(data.items)} issues and {len(data.effort)} days of time written to {self.path.name}"
             logger.info(line)
+            for problem in data.problems:
+                logger.warning("readiness export is not complete: %s", problem)
             return line
         except SourceError as exc:
             line = f"readiness export failed, the last file is unchanged: {exc}"
@@ -263,10 +385,16 @@ class ReadinessExporter:
         taken: set[str] = set()
         items: list[ReadinessItem] = []
         effort: list[ReadinessEffort] = []
+        known: list[ReadinessKnown] = []
+        capacity: list[ReadinessCapacity] = []
+        problems: list[str] = []
         for reader in self._readers:
             data = reader.read_readiness(now=now, window_days=self._window_days, kinds=self._kinds)
             fresh = {i.project for i in data.items} - taken
             items += [i for i in data.items if i.project in fresh]
             effort += [e for e in data.effort if e.project not in taken]
+            known += [k for k in data.known if k.project not in taken]
+            capacity += [c for c in data.capacity if c.project not in taken]
+            problems += data.problems
             taken |= fresh | {e.project for e in data.effort}
-        return ReadinessData(now.astimezone(timezone.utc), items, effort)
+        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems, known, capacity)
