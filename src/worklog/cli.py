@@ -30,6 +30,7 @@ from p1.storage.db import init_db
 from worklog import job
 from worklog.alerts import AlertDelivery, AlertStore, Outcome
 from worklog.publishers import SHADOW, TEAMS, build_publisher
+from worklog.readiness_export import DEFAULT_KINDS, EXPORT_TIME, ReadinessExporter
 from worklog.runner import (
     DAILY,
     DEFAULT_CATCH_UP_HOURS,
@@ -64,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--heartbeat-file", default=DEFAULT_HEARTBEAT_FILE, help="touched while the worker runs, removed when it stops")
     parser.add_argument("--shadow-file", default="data/logs/worklog_shadow.log")
     parser.add_argument("--alert-file", default="data/logs/worklog_alerts.log", help="every alert is written here; with --publisher teams it is also posted to the project's alerts channel")
+    parser.add_argument("--readiness-file", default="data/readiness.db", help="where the daily readiness export for DEB's data-readiness panel is written (read-only against Jira)")
+    parser.add_argument("--no-readiness-export", action="store_true", help="do not write the daily readiness export")
     parser.add_argument("--catch-up-hours", type=float, default=DEFAULT_CATCH_UP_HOURS)
     parser.add_argument("--no-catch-up", action="store_true")
     mode = parser.add_mutually_exclusive_group()
@@ -179,7 +182,11 @@ def main(
         print_fn(_describe(outcome))
     print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to the alerts channel of each project that has one" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
     heartbeat = Heartbeat(base / args.heartbeat_file)
-    scheduler = worker.scheduler()
+    exporter = None if args.no_readiness_export else ReadinessExporter.from_sources((rt.source for rt in runtimes), base / args.readiness_file, now_fn=now_fn)
+    scheduler = worker.scheduler(readiness=exporter)
+    if exporter is not None:
+        kinds = " and ".join(DEFAULT_KINDS) or "every type of"
+        print_fn(f"Readiness export: {kinds} issues to {args.readiness_file} daily at {EXPORT_TIME:%H:%M} ({exporter.timezone}), and at the start when the file is missing or old. Read-only; nothing is posted.")
     scheduler.start()
     heartbeat.beat()
     print_fn("Worker running. Ctrl-C to stop.")

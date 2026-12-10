@@ -40,6 +40,7 @@ from worklog import activity_job, job, timesheet_job
 from worklog import alerts as alerting
 from worklog.config import JIRA_ACTIVITY, TIMESHEET_ACTIVITY, ProjectConfig
 from worklog.job import JobResult, Publisher
+from worklog.readiness_export import EXPORT_TIME, ReadinessExporter
 from worklog.sources.base import WorkRecordSource
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ DAILY = "daily"
 WEEKLY = "weekly"
 DEFAULT_CATCH_UP_HOURS = 72
 HEALTH_CHECK_MINUTES = 10
+READINESS_START_DELAY = timedelta(seconds=30)  # a worker that starts with no recent readiness file writes one this long after it starts
+READINESS_GRACE_HOURS = 18  # asleep at the export time: it runs when the machine wakes, up to this late
 HOLD_AFTER_HOURS = 6
 DONE_STATUSES = frozenset(
     {job.PUBLISHED, job.AWAITING_APPROVAL, job.REJECTED_STATUS, job.ALREADY_PUBLISHED, job.SKIPPED_NON_WORKING_DAY}
@@ -315,8 +318,9 @@ class Worker:
             logger.exception("worklog health check failed")
             return []
 
-    def scheduler(self) -> BackgroundScheduler:
-        """A scheduler with a daily and a weekly job per project, each in its project's timezone. Not started: the caller starts it."""
+    def scheduler(self, *, readiness: ReadinessExporter | None = None) -> BackgroundScheduler:
+        """A scheduler with a daily and a weekly job per project, each in its project's timezone, and with `readiness` the daily export for DEB's data-readiness
+        panel (see add_readiness_export). Not started: the caller starts it."""
         scheduler = BackgroundScheduler()
         configs = [rt.config for rt in self._runtimes.values()]
         add_scheduled_jobs(
@@ -334,7 +338,20 @@ class Worker:
             lambda c: {"project_id": c.project_id, "kind": WEEKLY},
         )
         scheduler.add_job(self.check_health, "interval", minutes=HEALTH_CHECK_MINUTES, id="worklog_health", coalesce=True, max_instances=1)
+        if readiness is not None:
+            self.add_readiness_export(scheduler, readiness)
         return scheduler
+
+    def add_readiness_export(self, scheduler: BackgroundScheduler, exporter: ReadinessExporter) -> None:
+        """The export runs on its own job, apart from every report: daily at EXPORT_TIME in Jira's timezone (and, if the machine was asleep then, as soon as it
+        wakes), and shortly after a start that finds no recent file. It shares nothing with the report jobs but the sign-in's connection."""
+        scheduler.add_job(
+            exporter.export, "cron", hour=EXPORT_TIME.hour, minute=EXPORT_TIME.minute, timezone=exporter.timezone, id="worklog_readiness",
+            coalesce=True, max_instances=1, misfire_grace_time=READINESS_GRACE_HOURS * 3600,
+        )
+        now = self._now()
+        if exporter.is_stale(now):
+            scheduler.add_job(exporter.export, "date", run_date=now + READINESS_START_DELAY, id="worklog_readiness_start", misfire_grace_time=HOLD_AFTER_HOURS * 3600)
 
     def describe(self) -> list[str]:
         return self.describe_runtimes(list(self._runtimes.values()))
