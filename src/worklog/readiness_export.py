@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 VERSION = "1"
 DEFAULT_WINDOW_DAYS = 28
 EXPORT_TIME = time(6, 0)  # when the worker writes the export each day, in Jira's project timezone
+LEFTOVER_AFTER = timedelta(hours=1)
 STALE_AFTER = timedelta(hours=20)  # a worker that starts with an older (or no) file writes a new one at once
 DEFAULT_KINDS: tuple[str, ...] = ()
 """The issue types the export covers unless told otherwise; empty means every type."""
@@ -161,10 +162,22 @@ class JiraReadinessReader(JiraActivityReader):
         )
 
 
+def _remove_old_leftovers(path: Path) -> None:
+    """A writer that was stopped part-way leaves its temporary file behind; one over an hour old belongs to no run still going."""
+    cutoff = datetime.now(timezone.utc).timestamp() - LEFTOVER_AFTER.total_seconds()
+    for leftover in path.parent.glob(f"{path.name}.*.writing"):
+        try:
+            if leftover.stat().st_mtime < cutoff:
+                leftover.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
 def write_readiness_database(path: Path, data: ReadinessData) -> None:
     """The export, whole, moved into place: a reader sees the old file or the new one and never half of either."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".writing")
+    _remove_old_leftovers(path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.writing")  # one per process: the worker's daily job and a refresh from DEB may overlap
     temporary.unlink(missing_ok=True)
     db = sqlite3.connect(temporary)
     try:
