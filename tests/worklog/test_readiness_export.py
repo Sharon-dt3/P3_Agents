@@ -165,16 +165,18 @@ def test_the_file_has_the_standard_tables_and_replaces_the_old_one_whole(tmp_pat
     write_readiness_database(out, read(FakeOrg({"Alpha": {1: ORG_ITEMS["Alpha"][1]}})))
 
     with sqlite3.connect(out) as db:
-        columns = {t: [c[1] for c in db.execute(f"PRAGMA table_info({t})")] for t in ("readiness_meta", "readiness_items", "readiness_effort")}
+        columns = {t: [c[1] for c in db.execute(f"PRAGMA table_info({t})")] for t in ("readiness_meta", "readiness_items", "readiness_effort", "readiness_known", "readiness_capacity")}
         items = db.execute("SELECT item_id, owner, estimate_hours, done FROM readiness_items").fetchall()
         meta = dict(db.execute("SELECT key, value FROM readiness_meta"))
     assert columns == {
         "readiness_meta": ["key", "value"],
-        "readiness_items": ["project", "item_id", "title", "kind", "state", "done", "owner", "estimate_hours", "remaining_hours", "closed_on", "updated_on", "url"],
+        "readiness_items": ["project", "item_id", "title", "kind", "state", "done", "owner", "estimate_hours", "remaining_hours", "closed_on", "updated_on", "url", "start_on", "end_on", "actual_hours", "sprint"],
         "readiness_effort": ["project", "person", "day", "minutes"],
+        "readiness_known": ["project", "kind", "name"],
+        "readiness_capacity": ["project", "person", "hours"],
     }
     assert items == [("1", "Ann Lee", 8.0, 0)]  # the second write replaced the first
-    assert meta == {"exported_at": "2026-12-10T08:00:00+00:00", "version": "1"}
+    assert meta == {"exported_at": "2026-12-10T08:00:00+00:00", "version": "2"}
     assert [p.name for p in out.parent.iterdir()] == ["readiness.db"]  # no half-written file left beside it
 
 

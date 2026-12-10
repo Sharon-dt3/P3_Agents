@@ -1,8 +1,10 @@
 """The facts DEB's data-readiness panel counts (PL-15), written for DEB to read: for every work item of the Azure DevOps projects, its owner, estimate, remaining
-work, closed date and last change, and for each person and day the time recorded. Read-only against Azure DevOps; it writes one SQLite file in this agent's own
+work, actual hours, planned start and end, sprint, closed date and last change, for each person and day the time recorded, and (PL-16) what Azure DevOps
+recognises (the states of its work item types, the sprints of the project, the people of its teams) and each team member's capacity for the current sprint. Read-only against Azure DevOps; it writes one SQLite file in this agent's own
 folder, in the standard in DEB's docs/READINESS_EXPORT.md, and nothing else.
 
-What is written is what Azure DevOps holds, as it holds it. A missing value is written as missing (NULL), never filled in from another field: a closed date is the
+What is written is what Azure DevOps holds, as it holds it. A list Azure DevOps will not give (the token cannot read teams, say) is left out and named in `problems`, and DEB then
+says the check was not made, never that nothing was found. A missing value is written as missing (NULL), never filled in from another field: a closed date is the
 work item's own ClosedDate and not its resolved or state-change date, because a fallback would hide the very gap the panel exists to show. DEB decides what is
 counted and how it is worded.
 
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from worklog.azure_devops_activity import AzureDevOpsActivityReader, _identity
+from worklog.azure_devops_activity import PAGE, AzureDevOpsActivityReader, _identity
 from worklog.http import HttpError
 from worklog.jira_activity import DONE
 from worklog.sources.azure_devops import BATCH_SIZE, AzureDevOpsSource, parse_ado_time
@@ -35,6 +37,10 @@ from worklog.sources.base import SourceError
 ORIGINAL_ESTIMATE = "Microsoft.VSTS.Scheduling.OriginalEstimate"
 REMAINING_WORK = "Microsoft.VSTS.Scheduling.RemainingWork"
 CLOSED_DATE = "Microsoft.VSTS.Common.ClosedDate"
+START_DATE = "Microsoft.VSTS.Scheduling.StartDate"
+FINISH_DATE = "Microsoft.VSTS.Scheduling.FinishDate"
+COMPLETED_WORK = "Microsoft.VSTS.Scheduling.CompletedWork"
+ITERATION_PATH = "System.IterationPath"
 FIELDS = [
     "System.Id",
     "System.Title",
@@ -45,10 +51,14 @@ FIELDS = [
     CLOSED_DATE,
     ORIGINAL_ESTIMATE,
     REMAINING_WORK,
+    COMPLETED_WORK,
+    START_DATE,
+    FINISH_DATE,
+    ITERATION_PATH,
 ]
 logger = logging.getLogger(__name__)
 
-VERSION = "1"
+VERSION = "2"
 DEFAULT_WINDOW_DAYS = 28
 EXPORT_TIME = time(6, 0)  # when the worker writes the export each day, in the Azure DevOps project's timezone
 LEFTOVER_AFTER = timedelta(hours=1)
@@ -63,11 +73,14 @@ CREATE TABLE readiness_items (
     project TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
     state TEXT NOT NULL, done INTEGER NOT NULL, owner TEXT, estimate_hours REAL,
     remaining_hours REAL, closed_on TEXT, updated_on TEXT, url TEXT,
+    start_on TEXT, end_on TEXT, actual_hours REAL, sprint TEXT,
     PRIMARY KEY (project, item_id)
 );
 CREATE TABLE readiness_effort (
     project TEXT NOT NULL, person TEXT NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL
 );
+CREATE TABLE readiness_known (project TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL);
+CREATE TABLE readiness_capacity (project TEXT NOT NULL, person TEXT NOT NULL, hours REAL NOT NULL);
 """
 
 
@@ -85,6 +98,26 @@ class ReadinessItem:
     closed_on: date | None
     updated_on: date | None
     url: str
+    start_on: date | None = None
+    end_on: date | None = None
+    actual_hours: float | None = None
+    sprint: str | None = None
+    """The iteration path, as Azure DevOps writes it; None for the project's own root, which means no sprint."""
+
+
+@dataclass(frozen=True)
+class ReadinessKnown:
+    project: str
+    kind: str
+    """state, sprint or person."""
+    name: str
+
+
+@dataclass(frozen=True)
+class ReadinessCapacity:
+    project: str
+    person: str
+    hours: float
 
 
 @dataclass(frozen=True)
@@ -101,6 +134,8 @@ class ReadinessData:
     items: list[ReadinessItem]
     effort: list[ReadinessEffort]
     problems: list[str] = field(default_factory=list)
+    known: list[ReadinessKnown] = field(default_factory=list)
+    capacity: list[ReadinessCapacity] = field(default_factory=list)
 
 
 def _hours(value: Any) -> float | None:
@@ -112,6 +147,23 @@ def _hours(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return hours if hours >= 0 else None
+
+
+def _sprint(project: str, path: Any) -> str | None:
+    """The iteration path an item is in, or None when it is in the project's own root, which Azure DevOps uses for "no sprint"."""
+    text = str(path or "").strip()
+    return None if not text or text == project else text
+
+
+def _capacity_hours(member: dict[str, Any], first: date, last: date) -> float:
+    """Capacity per day (every activity added up) over the sprint's Monday-to-Friday days, less the days the member is off."""
+    per_day = sum(float(a.get("capacityPerDay") or 0) for a in member.get("activities") or [])
+    off: set[date] = set()
+    for span in member.get("daysOff") or []:
+        start, end = (parse_ado_time(str(span[key])).date() for key in ("start", "end"))
+        off |= {start + timedelta(days=n) for n in range((end - start).days + 1)}
+    days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+    return per_day * sum(1 for day in days if day.weekday() < 5 and day not in off)
 
 
 class AzureDevOpsReadinessReader(AzureDevOpsActivityReader):
@@ -143,12 +195,17 @@ class AzureDevOpsReadinessReader(AzureDevOpsActivityReader):
         first_day = last_day - timedelta(days=window_days - 1)
         items: list[ReadinessItem] = []
         effort: list[ReadinessEffort] = []
+        known: list[ReadinessKnown] = []
+        capacity: list[ReadinessCapacity] = []
         problems: list[str] = []
         read_any = False
         for name in names:
             try:
-                items += self._items_of(name, kinds, problems)
+                categories = self._categories(name, problems)
+                items += self._items_of(name, kinds, categories)
                 effort += self._effort_of(name, first_day, last_day, problems)
+                known += self._known_of(name, categories, problems)
+                capacity += self._capacity_of(name, problems)
             except HttpError as exc:
                 if exc.status in (403, 404):
                     problems.append(f"project {name}: it cannot be read (HTTP {exc.status}), so it is missing from this export")
@@ -157,10 +214,9 @@ class AzureDevOpsReadinessReader(AzureDevOpsActivityReader):
             read_any = True
         if not read_any:
             raise SourceError("none of the Azure DevOps projects could be read: " + "; ".join(problems))
-        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems)
+        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems, known, capacity)
 
-    def _items_of(self, project: str, kinds: tuple[str, ...], problems: list[str]) -> list[ReadinessItem]:
-        known = self._categories(project, problems)
+    def _items_of(self, project: str, kinds: tuple[str, ...], known: dict[tuple[str, str], str | None]) -> list[ReadinessItem]:
         ids = self._all_ids(project)
         found: list[ReadinessItem] = []
         for start in range(0, len(ids), BATCH_SIZE):
@@ -191,10 +247,90 @@ class AzureDevOpsReadinessReader(AzureDevOpsActivityReader):
             owner=owner,
             estimate_hours=_hours(f.get(ORIGINAL_ESTIMATE)),
             remaining_hours=_hours(f.get(REMAINING_WORK)),
-            closed_on=self._local(parse_ado_time(str(closed))) if closed else None,
-            updated_on=self._local(parse_ado_time(str(changed))) if changed else None,
+            closed_on=self._day(closed),
+            updated_on=self._day(changed),
             url=f"{self._org}/{quote(project, safe='')}/_workitems/edit/{item_id}",
+            start_on=self._day(f.get(START_DATE)),
+            end_on=self._day(f.get(FINISH_DATE)),
+            actual_hours=_hours(f.get(COMPLETED_WORK)),
+            sprint=_sprint(project, f.get(ITERATION_PATH)),
         )
+
+    def _day(self, value: Any) -> date | None:
+        """The project's calendar day of a moment Azure DevOps holds, or None when it holds none."""
+        return self._local(parse_ado_time(str(value))) if value else None
+
+    def _known_of(self, project: str, categories: dict[tuple[str, str], str | None], problems: list[str]) -> list[ReadinessKnown]:
+        """What Azure DevOps recognises in this project: the states its work item types define, its iterations (sprints) and the people of its teams. A list it will not
+        give is left out, and DEB then does not check that kind."""
+        found = [ReadinessKnown(project, "state", state) for state in sorted({state for _, state in categories})]
+        found += [ReadinessKnown(project, "sprint", path) for path in self._sprints_of(project, problems)]
+        found += [ReadinessKnown(project, "person", person) for person in self._people_of(project, problems)]
+        return found
+
+    def _optional(self, what: str, project: str, problems: list[str], url: str, **params: Any) -> Any:
+        """A read DEB's checks can do without: when Azure DevOps will not answer it, the project is still exported and the gap is named."""
+        try:
+            return self._client.get_json(url, params=self._params(**params))
+        except HttpError as exc:
+            if exc.status in (401, 403, 404):
+                problems.append(f"project {project}: {what} could not be read (HTTP {exc.status}), so DEB will not check against it")
+                return None
+            raise
+
+    def _sprints_of(self, project: str, problems: list[str]) -> list[str]:
+        tree = self._optional("its sprints", project, problems, self._url(project, "wit/classificationnodes/iterations"), **{"$depth": 10})
+        paths: list[str] = []
+
+        def walk(node: dict[str, Any], above: str) -> None:
+            for child in node.get("children") or []:
+                path = f"{above}\\{child['name']}"
+                paths.append(path)
+                walk(child, path)
+
+        if tree:
+            walk(tree, str(tree.get("name") or project))
+        return paths
+
+    def _teams_of(self, project: str, problems: list[str]) -> list[dict[str, Any]]:
+        teams: list[dict[str, Any]] = []
+        skip = 0
+        while True:
+            url = f"{self._org}/_apis/projects/{quote(project, safe='')}/teams"
+            page = self._optional("its teams", project, problems, url, **{"$top": PAGE, "$skip": skip})
+            if not page:
+                return teams
+            teams += page["value"]
+            if len(page["value"]) < PAGE:
+                return teams
+            skip += PAGE
+
+    def _people_of(self, project: str, problems: list[str]) -> list[str]:
+        names: set[str] = set()
+        for team in self._teams_of(project, problems):
+            url = f"{self._org}/_apis/projects/{quote(project, safe='')}/teams/{team['id']}/members"
+            members = self._optional("a team's members", project, problems, url, **{"$top": PAGE})
+            for member in (members or {}).get("value", []):
+                name = str(_identity(member.get("identity")).get("displayName") or "").strip()
+                if name:
+                    names.add(name)
+        return sorted(names, key=str.casefold)
+
+    def _capacity_of(self, project: str, problems: list[str]) -> list[ReadinessCapacity]:
+        """Each team member's capacity for the team's current sprint, in hours: the capacity per day of every activity, over the sprint's working days less the member's
+        days off. A team with no current sprint, or whose capacity nobody has set, gives no row."""
+        rows: dict[str, float] = {}
+        for team in self._teams_of(project, problems):
+            base = f"{self._org}/{quote(project, safe='')}/{quote(str(team['id']), safe='')}/_apis/work/teamsettings/iterations"
+            current = self._optional("a team's current sprint", project, problems, base, **{"$timeframe": "current"})
+            for sprint in (current or {}).get("value", []):
+                first, last = (self._day((sprint.get("attributes") or {}).get(key)) for key in ("startDate", "finishDate"))
+                capacities = self._optional("a team's capacity", project, problems, f"{base}/{sprint['id']}/capacities")
+                for member in (capacities or {}).get("teamMembers", []):
+                    name = str(_identity(member.get("teamMember")).get("displayName") or "").strip()
+                    if name and first and last:
+                        rows[name] = rows.get(name, 0.0) + _capacity_hours(member, first, last)
+        return [ReadinessCapacity(project, person, hours) for person, hours in sorted(rows.items(), key=lambda kv: kv[0].casefold())]
 
     def _effort_of(self, project: str, first_day: date, last_day: date, problems: list[str]) -> list[ReadinessEffort]:
         source = AzureDevOpsSource(self._client, replace(self._s, project=project, projects=()))
@@ -231,15 +367,18 @@ def write_readiness_database(path: Path, data: ReadinessData) -> None:
             db.executescript(SCHEMA)
             db.executemany("INSERT INTO readiness_meta VALUES (?, ?)", [("exported_at", data.exported_at.isoformat()), ("version", VERSION)])
             db.executemany(
-                "INSERT INTO readiness_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO readiness_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         i.project, i.item_id, i.title, i.kind, i.state, int(i.done), i.owner, i.estimate_hours, i.remaining_hours,
                         i.closed_on.isoformat() if i.closed_on else None, i.updated_on.isoformat() if i.updated_on else None, i.url,
+                        i.start_on.isoformat() if i.start_on else None, i.end_on.isoformat() if i.end_on else None, i.actual_hours, i.sprint,
                     )
                     for i in data.items
                 ],
             )
+            db.executemany("INSERT INTO readiness_known VALUES (?,?,?)", [(k.project, k.kind, k.name) for k in data.known])
+            db.executemany("INSERT INTO readiness_capacity VALUES (?,?,?)", [(c.project, c.person, c.hours) for c in data.capacity])
             db.executemany("INSERT INTO readiness_effort VALUES (?,?,?,?)", [(e.project, e.person, e.day.isoformat(), e.minutes) for e in data.effort])
     finally:
         db.close()
@@ -311,12 +450,16 @@ class ReadinessExporter:
         taken: set[str] = set()
         items: list[ReadinessItem] = []
         effort: list[ReadinessEffort] = []
+        known: list[ReadinessKnown] = []
+        capacity: list[ReadinessCapacity] = []
         problems: list[str] = []
         for reader in self._readers:
             data = reader.read_readiness(now=now, window_days=self._window_days, kinds=self._kinds)
             fresh = {i.project for i in data.items} - taken
             items += [i for i in data.items if i.project in fresh]
             effort += [e for e in data.effort if e.project not in taken]
+            known += [k for k in data.known if k.project not in taken]
+            capacity += [c for c in data.capacity if c.project not in taken]
             problems += data.problems
             taken |= fresh | {e.project for e in data.effort}
-        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems)
+        return ReadinessData(now.astimezone(timezone.utc), items, effort, problems, known, capacity)
