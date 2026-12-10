@@ -3,6 +3,7 @@ leaves the last file where it was. A simulated Azure DevOps only; nothing real i
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from worklog.readiness_export import (
     ORIGINAL_ESTIMATE,
     REMAINING_WORK,
     AzureDevOpsReadinessReader,
+    ReadinessData,
     write_readiness_database,
 )
 from worklog.sources import AzureDevOpsSettings, SourceError
@@ -280,3 +282,31 @@ def test_all_kinds_and_a_chosen_kind_together_are_refused(monkeypatch: pytest.Mo
     assert code == 2
     assert not out.exists()
     assert "cannot be used together" in capsys.readouterr().out
+
+
+EMPTY = ReadinessData(NOW, [], [])
+
+
+# ---- two writers at once (the worker's daily job, and a refresh from DEB)
+
+
+def test_each_writer_uses_a_temporary_file_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    moved: list[Path] = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda src, dst: (moved.append(Path(src)), real(src, dst))[1])
+
+    write_readiness_database(tmp_path / "readiness.db", EMPTY)
+
+    assert moved and str(os.getpid()) in moved[0].name  # a second process names its own, so neither writes into the other's
+
+
+def test_a_temporary_file_a_stopped_writer_left_is_cleared_when_it_is_old_and_not_otherwise(tmp_path: Path) -> None:
+    old, recent = tmp_path / "readiness.db.111.writing", tmp_path / "readiness.db.222.writing"
+    old.write_bytes(b"x")
+    recent.write_bytes(b"x")
+    long_ago = datetime.now(timezone.utc).timestamp() - 2 * 3600
+    os.utime(old, (long_ago, long_ago))
+
+    write_readiness_database(tmp_path / "readiness.db", EMPTY)
+
+    assert not old.exists() and recent.exists()  # one under an hour old may belong to a run still going
