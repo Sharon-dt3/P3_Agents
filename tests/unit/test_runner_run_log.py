@@ -10,9 +10,10 @@ import importlib
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -270,7 +271,22 @@ def test_a_catch_up_with_nothing_overdue_notes_no_start(stand, monkeypatch):
     assert rows(stand, "run_starts") == []
 
 
+COLOMBO = ZoneInfo("Asia/Colombo")
+
+
+def the_clock_says(stand, monkeypatch, local: datetime) -> None:
+    """Make the runner's clock read `local` (Colombo time), so a job begins at a known moment whatever the time of the test."""
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return local.astimezone(tz) if tz else local.replace(tzinfo=None)
+
+    monkeypatch.setattr(stand.runner, "datetime", Fixed)
+
+
 def test_a_digest_made_up_after_a_failed_one_begins_again_after_the_failure(stand, monkeypatch):
+    the_clock_says(stand, monkeypatch, datetime.now(COLOMBO).replace(hour=18, minute=0))  # after the 17:30 digest time, as a digest is
     stand.runner._run_with_retries("digest", boom, {"config": make_config()})
     [(_n, _d, first)] = rows(stand, "run_starts")
     [(_n, _d, _detail, failed_at)] = rows(stand, "run_errors")
@@ -326,3 +342,60 @@ def test_a_start_that_cannot_be_written_does_not_stop_the_digest(stand, monkeypa
 
     assert sent == [1]
     assert any("start could not be recorded" in line for line in stand.lines)
+
+
+# ------------------------------------------------ a retried digest is for the day it was due, not the day it was retried
+
+
+def test_a_digest_is_told_the_day_it_was_due_on_every_attempt(stand, monkeypatch):
+    the_clock_says(stand, monkeypatch, datetime(2026, 12, 10, 19, 32, tzinfo=COLOMBO))  # 2 hours after 17:30
+    asked: list = []
+
+    def flaky(**kwargs):
+        asked.append(kwargs["day"])
+        if len(asked) < 3:
+            raise RuntimeError("The read operation timed out")
+        return ok()
+
+    stand.runner._run_with_retries("digest", flaky, {"config": make_config()})
+
+    assert asked == [date(2026, 12, 10)] * 3
+
+
+def test_a_digest_that_is_retried_after_midnight_is_still_recorded_for_the_day_it_was_due(stand, monkeypatch):
+    the_clock_says(stand, monkeypatch, datetime(2026, 12, 10, 19, 32, tzinfo=COLOMBO))
+    stand.runner._run_with_retries("digest", ok, {"config": make_config()})
+
+    [(job, due, _ran)] = rows(stand, "runs")
+    [(start_job, start_due, _began)] = rows(stand, "run_starts")
+    assert (job, due) == ("daily-digest", "2026-12-10T17:30:00+05:30")
+    assert (start_job, start_due) == (job, due)
+
+
+def test_a_digest_that_gives_up_is_a_failure_of_the_day_it_was_due(stand, monkeypatch):
+    the_clock_says(stand, monkeypatch, datetime(2026, 12, 10, 19, 32, tzinfo=COLOMBO))
+    stand.runner._run_with_retries("digest", boom, {"config": make_config()})
+
+    [(job, due, _detail, _at)] = rows(stand, "run_errors")
+    assert (job, due) == ("daily-digest", "2026-12-10T17:30:00+05:30")
+
+
+def test_the_weekly_roll_up_is_told_its_day_and_recorded_for_it(stand, monkeypatch):
+    the_clock_says(stand, monkeypatch, datetime(2026, 12, 11, 17, 50, tzinfo=COLOMBO))  # after Friday 17:45
+    asked: list = []
+
+    def weekly(**kwargs):
+        asked.append(kwargs["week_end"])
+        return ok()
+
+    stand.runner._run_with_retries("weekly", weekly, {"config": make_config()})
+
+    assert asked == [date(2026, 12, 11)]
+    assert rows(stand, "runs")[0][1] == "2026-12-11T17:45:00+05:30"
+
+
+def test_a_job_without_a_channel_config_is_run_as_it_was_with_no_day_added(stand, monkeypatch):
+    seen: dict = {}
+    stand.runner._run_with_retries("digest", lambda **kw: seen.update(kw) or ok(), {})
+
+    assert "day" not in seen

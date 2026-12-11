@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from p1.config.schema import ChannelConfig
-from p1.run_log import RunLog
+from p1.run_log import RunLog, due_day
 
 COLOMBO_EVENING = datetime(2026, 12, 6, 12, 5, tzinfo=timezone.utc)  # 17:35 in Colombo
 
@@ -228,3 +229,40 @@ def test_a_kind_it_does_not_know_is_not_hidden_when_starting_either(db):
 
     with pytest.raises(KeyError):
         log.start("ingest", make_config(), now=COLOMBO_EVENING)
+
+
+# ------------------------------------------------ the day a run was due, which a late or retried run keeps
+
+
+def test_a_run_can_be_recorded_for_a_day_other_than_the_one_it_is_recorded_on(db):
+    log = RunLog(db, "p1-agent-test")
+    log.create()
+    after_midnight = datetime(2026, 12, 11, 4, 42, tzinfo=timezone.utc)  # 10:12 on the 11th in Colombo
+
+    log.record("digest", make_config(), now=after_midnight, day=date(2026, 12, 10))
+    log.start("digest", make_config(), now=after_midnight, day=date(2026, 12, 10))
+
+    [(_job, due, ran)] = rows(db, "p1_agent_test_runs")
+    [(_job2, start_due, began)] = rows(db, "p1_agent_test_run_starts")
+    assert due == start_due == "2026-12-10T17:30:00+05:30"
+    assert datetime.fromisoformat(ran) == datetime.fromisoformat(began) == after_midnight  # when it ran is still the clock
+
+
+@pytest.mark.parametrize(
+    ("kind", "local", "expected"),
+    [
+        ("digest", datetime(2026, 12, 10, 17, 30, tzinfo=ZoneInfo("Asia/Colombo")), date(2026, 12, 10)),  # at the time
+        ("digest", datetime(2026, 12, 10, 19, 32, tzinfo=ZoneInfo("Asia/Colombo")), date(2026, 12, 10)),  # two hours late
+        ("digest", datetime(2026, 12, 11, 0, 5, tzinfo=ZoneInfo("Asia/Colombo")), date(2026, 12, 10)),  # past midnight: still the 10th
+        ("digest", datetime(2026, 12, 11, 17, 29, tzinfo=ZoneInfo("Asia/Colombo")), date(2026, 12, 10)),  # a minute before the next
+        ("weekly", datetime(2026, 12, 11, 17, 46, tzinfo=ZoneInfo("Asia/Colombo")), date(2026, 12, 11)),
+    ],
+)
+def test_the_day_a_run_was_due_is_that_of_the_latest_slot_at_or_before_now(kind, local, expected):
+    assert due_day(kind, make_config(), local.astimezone(timezone.utc)) == expected
+
+
+def test_the_day_a_run_was_due_is_read_in_the_channels_own_time_not_utc():
+    just_after_midnight_in_colombo = datetime(2026, 12, 10, 19, 0, tzinfo=timezone.utc)  # 00:30 on the 11th there
+
+    assert due_day("digest", make_config(), just_after_midnight_in_colombo) == date(2026, 12, 10)

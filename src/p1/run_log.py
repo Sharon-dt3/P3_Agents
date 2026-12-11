@@ -30,7 +30,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from p1.config.schema import ChannelConfig
@@ -87,10 +87,13 @@ class RunLog:
         *,
         failure: BaseException | None = None,
         now: datetime | None = None,
+        day: date | None = None,
     ) -> None:
-        """Record that today's run of this kind finished, or, with `failure`, that it was given up on.
-        An unknown `kind` is a mistake in the code and raises; nothing else does."""
-        job, due = _slot(kind, config, now or datetime.now(timezone.utc))
+        """Record that the run of this kind finished, or, with `failure`, that it was given up on. It is the
+        run due `day`, or today's when no day is given: a run that goes on past midnight, or is retried after
+        it, passes the day it was due for (`due_day`). An unknown `kind` is a mistake in the code and raises;
+        nothing else does."""
+        job, due = _slot(kind, config, now or datetime.now(timezone.utc), day)
         at = (now or datetime.now(timezone.utc)).isoformat()
         if failure is None:
             statement = f"INSERT OR REPLACE INTO {self._finished} (job_id, scheduled_for, ran_at) VALUES (?, ?, ?)"
@@ -101,10 +104,12 @@ class RunLog:
             )
             self._write(job, "run", statement, (job, due.isoformat(), _detail(failure), at))
 
-    def start(self, kind: str, config: ChannelConfig, *, now: datetime | None = None) -> None:
-        """Record that today's run of this kind has begun. Call it as the run starts, before its work.
-        An unknown `kind` is a mistake in the code and raises; nothing else does."""
-        job, due = _slot(kind, config, now or datetime.now(timezone.utc))
+    def start(
+        self, kind: str, config: ChannelConfig, *, now: datetime | None = None, day: date | None = None
+    ) -> None:
+        """Record that the run of this kind (the one due `day`, or today's) has begun. Call it as the run
+        starts, before its work. An unknown `kind` is a mistake in the code and raises; nothing else does."""
+        job, due = _slot(kind, config, now or datetime.now(timezone.utc), day)
         began = (now or datetime.now(timezone.utc)).isoformat()
         statement = f"INSERT OR REPLACE INTO {self._starts} (job_id, scheduled_for, started_at) VALUES (?, ?, ?)"
         self._write(job, "start", statement, (job, due.isoformat(), began))
@@ -118,11 +123,21 @@ class RunLog:
             self._say(f"[run-log] the {job} {what} could not be recorded -- {type(error).__name__}: {error}")
 
 
-def _slot(kind: str, config: ChannelConfig, now: datetime):
+def due_day(kind: str, config: ChannelConfig, now: datetime) -> date:
+    """The day of the run of this kind that was due most recently at or before `now`, in the channel's own
+    time: today's when its time has come, yesterday's when it has not (a job that begins before its time
+    today can only be the one still going from yesterday). A job reads this once, when it begins, so that
+    its retries, which may fall after midnight, still belong to the day it was due."""
+    _, attribute = SLOTS[kind]
+    local = now.astimezone(ZoneInfo(config.timezone))
+    return local.date() if local.time() >= getattr(config, attribute) else local.date() - timedelta(days=1)
+
+
+def _slot(kind: str, config: ChannelConfig, now: datetime, day: date | None = None):
     job, attribute = SLOTS[kind]
     zone = ZoneInfo(config.timezone)
-    today = now.astimezone(zone).date()
-    return job, datetime.combine(today, getattr(config, attribute), tzinfo=zone)
+    day = day or now.astimezone(zone).date()
+    return job, datetime.combine(day, getattr(config, attribute), tzinfo=zone)
 
 
 def _detail(failure: BaseException) -> str:

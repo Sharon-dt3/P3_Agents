@@ -66,7 +66,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -97,7 +97,7 @@ from p1.publishing.catchup import run_missed_publishing
 from p1.publishing.daily_job import run_daily_digest_job
 from p1.publishing.scheduler import add_weekly_rollup_jobs, build_scheduler
 from p1.publishing.weekly_job import run_weekly_rollup_job
-from p1.run_log import RunLog
+from p1.run_log import RunLog, due_day
 from p1.standard_interface import (
     add_arguments,
     apply_mode,
@@ -380,21 +380,31 @@ def _run_with_retries(label: str, job, kwargs) -> None:
         _run_with_retries_locked(label, job, kwargs)
 
 
-def _record_run(kind: str, config, failure: BaseException | None = None) -> None:
-    """Leave a row in P1's run record for today's run of this kind. Never raises (p1.run_log)."""
+def _record_run(kind: str, config, failure: BaseException | None = None, day: date | None = None) -> None:
+    """Leave a row in P1's run record for the run of this kind due `day` (today's when none). Never raises (p1.run_log)."""
     if _RUN_LOG is not None and config is not None:
-        _RUN_LOG.record(kind, config, failure=failure)
+        _RUN_LOG.record(kind, config, failure=failure, day=day)
 
 
-def _record_start(kind: str, config) -> None:
-    """Note that today's run of this kind has begun, before its work (p1.run_log). Never raises."""
+def _record_start(kind: str, config, day: date | None = None) -> None:
+    """Note that the run of this kind due `day` (today's when none) has begun, before its work (p1.run_log). Never raises."""
     if _RUN_LOG is not None and config is not None:
-        _RUN_LOG.start(kind, config)
+        _RUN_LOG.start(kind, config, day=day)
+
+
+# The argument by which each scheduled job is told the day it is for.
+_DAY_ARGUMENT = {"digest": "day", "weekly": "week_end"}
 
 
 def _run_with_retries_locked(label: str, job, kwargs) -> None:
     last: Exception | None = None
-    _record_start(label, kwargs.get("config"))  # once for the run, not for each attempt
+    config = kwargs.get("config")
+    # The day this run was due, read once as it begins and kept through every retry. Left to the clock, a digest that
+    # fails at 22:35 and is tried again after midnight is built, posted and recorded as the next day's (10-11 Dec 2026).
+    day = due_day(label, config, datetime.now(timezone.utc)) if config is not None and label in _DAY_ARGUMENT else None
+    if day is not None:
+        kwargs = {**kwargs, _DAY_ARGUMENT[label]: day}
+    _record_start(label, config, day)  # once for the run, not for each attempt
     for attempt in range(1, _JOB_ATTEMPTS + 1):
         try:
             if _PRE_PUBLISH_REFRESH is not None:
@@ -402,14 +412,14 @@ def _run_with_retries_locked(label: str, job, kwargs) -> None:
                 _PRE_PUBLISH_REFRESH()
             result = job(**kwargs)
             _log(f"[{label}] {result.date}: {result.status} -- {result.detail}")
-            _record_run(label, kwargs.get("config"))
+            _record_run(label, config, day=day)
             return
         except Exception as exc:  # noqa: BLE001
             last = exc
             _log(f"[{label}] attempt {attempt}/{_JOB_ATTEMPTS} FAILED -- {type(exc).__name__}: {exc}")
             if attempt < _JOB_ATTEMPTS:
                 time.sleep(_JOB_RETRY_WAIT_SECONDS)
-    _record_run(label, kwargs.get("config"), failure=last)
+    _record_run(label, config, failure=last, day=day)
     _log(f"[{label}] gave up after {_JOB_ATTEMPTS} attempts -- the catch-up check retries every "
          f"{CATCHUP_MINUTES} min today, or re-run scripts/run_live_pipeline_teams_agent_test.py now")
 
