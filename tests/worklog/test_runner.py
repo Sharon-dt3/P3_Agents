@@ -196,7 +196,7 @@ def test_the_scheduler_has_a_daily_and_a_weekly_job_per_project_each_in_its_own_
     new_york = runtime("new-york", timezone="America/New_York", schedule={"daily_report_time": "16:00", "weekly_report_day": "Thu", "weekly_report_time": "16:30"})
     w, _ = worker(db, [colombo, new_york], armed=at(2026, 10, 1), now=at(2026, 10, 12, 8))
     jobs = {j.id: j for j in w.scheduler().get_jobs()}
-    assert sorted(jobs) == ["worklog_daily:colombo", "worklog_daily:new-york", "worklog_health", "worklog_weekly:colombo", "worklog_weekly:new-york"]
+    assert sorted(jobs) == ["worklog_daily:colombo", "worklog_daily:new-york", "worklog_health", "worklog_retry", "worklog_weekly:colombo", "worklog_weekly:new-york"]
     daily_ny = str(jobs["worklog_daily:new-york"].trigger)
     assert "hour='16'" in daily_ny and "minute='0'" in daily_ny
     assert str(jobs["worklog_daily:new-york"].trigger.timezone) == "America/New_York"
@@ -236,3 +236,78 @@ def test_a_clock_a_day_later_still_finds_the_same_project_runs_idempotent(db):
     assert len(ProposalStore(db).list_by_status(PENDING)) == len(pending)
     assert pub.posts == []
     assert clock["now"] - at(2026, 10, 14, 10) < timedelta(days=3)
+
+
+# --- retrying while the worker runs: a report that failed or was slept through is made without a restart -------------------------------------
+
+
+class Recovering(FixedSource):
+    """Cannot be reached until it is mended, like a laptop with no network."""
+
+    def __init__(self):
+        super().__init__()
+        self.down = True
+
+    def fetch(self, project_id, first_day, last_day):
+        if self.down:
+            raise SourceError("could not reach the server (ConnectError)")
+        return super().fetch(project_id, first_day, last_day)
+
+
+def automatic_worker(db, source, *, now):
+    publisher = RecordingPublisher()
+    w, clock = worker(db, [runtime(source=source, publish={"target_channel_id": "summary-channel", "require_approval": False})], armed=at(2026, 10, 14, 10), now=now, publisher=publisher)
+    return w, clock, publisher
+
+
+def test_a_failed_report_is_retried_and_posted_once_its_source_can_be_read_again(db):
+    source = Recovering()
+    w, clock, publisher = automatic_worker(db, source, now=at(2026, 10, 14, 17, 30))
+    assert w.fire("a", DAILY).status == job.FAILED
+
+    clock["now"] = at(2026, 10, 14, 17, 40)
+    assert [r.status for _, r in w.retry_missed()] == [job.FAILED]  # still down: tried, and it will be tried again
+    source.down = False
+    clock["now"] = at(2026, 10, 14, 17, 50)
+    assert [r.status for _, r in w.retry_missed()] == [job.PUBLISHED]
+    clock["now"] = at(2026, 10, 14, 18, 0)
+    assert w.retry_missed() == []  # done: never made twice
+    assert len(publisher.posts) == 1
+
+
+def test_a_report_the_machine_slept_through_is_made_by_the_retry(db):
+    w, _, publisher = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 19, 0))
+
+    assert [(m.kind, r.status) for m, r in w.retry_missed()] == [(DAILY, job.PUBLISHED)]
+    assert len(publisher.posts) == 1
+
+
+def test_a_report_only_just_due_is_left_to_its_scheduled_run(db):
+    w, clock, publisher = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 17, 32))
+    assert w.retry_missed() == [] and publisher.posts == []
+
+    clock["now"] = at(2026, 10, 14, 17, 36)
+    assert len(w.retry_missed()) == 1
+
+
+def test_a_report_retried_more_than_six_hours_late_waits_for_a_person(db):
+    w, _, publisher = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 23, 45))
+
+    assert [r.status for _, r in w.retry_missed()] == [job.AWAITING_APPROVAL]
+    assert publisher.posts == []
+
+
+def test_a_retry_that_blows_up_does_not_stop_the_next_one(db, monkeypatch, caplog):
+    w, _, _ = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 19, 0))
+    monkeypatch.setattr(w, "make_ups", lambda now=None: (_ for _ in ()).throw(RuntimeError("the database is locked")))
+
+    assert w.retry_missed() == []
+    assert "looking for missed reports raised" in caplog.text
+
+
+def test_the_retry_runs_on_a_timer_unless_catch_up_is_off(db):
+    w, _, _ = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 12))
+
+    retry = w.scheduler().get_job("worklog_retry")
+    assert retry.func == w.retry_missed and retry.trigger.interval == timedelta(minutes=runner.RETRY_MINUTES)
+    assert w.scheduler(retry_missed=False).get_job("worklog_retry") is None

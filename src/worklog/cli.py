@@ -35,6 +35,7 @@ from worklog.runner import (
     DAILY,
     DEFAULT_CATCH_UP_HOURS,
     HEALTH_CHECK_MINUTES,
+    RETRY_MINUTES,
     WEEKLY,
     ProjectRuntime,
     RunLedger,
@@ -183,7 +184,9 @@ def main(
     print_fn(f"Alerts: written to {args.alert_file}" + (", and posted to the alerts channel of each project that has one" if args.publisher == TEAMS else " (nothing is posted)") + f"; checked every {HEALTH_CHECK_MINUTES} minutes.")
     heartbeat = Heartbeat(base / args.heartbeat_file)
     exporter = None if args.no_readiness_export else ReadinessExporter.from_sources((rt.source for rt in runtimes), base / args.readiness_file, now_fn=now_fn)
-    scheduler = worker.scheduler(readiness=exporter)
+    scheduler = worker.scheduler(retry_missed=not args.no_catch_up, readiness=exporter)
+    print_fn(f"A report that fails or is slept through is retried every {RETRY_MINUTES} minutes." if not args.no_catch_up
+             else "Missed and failed reports are NOT made up or retried (--no-catch-up).")
     if exporter is not None:
         kinds = " and ".join(DEFAULT_KINDS) or "every type of"
         print_fn(f"Readiness export: {kinds} issues to {args.readiness_file} daily at {EXPORT_TIME:%H:%M} ({exporter.timezone}), and at the start when the file is missing or old. Read-only; nothing is posted.")

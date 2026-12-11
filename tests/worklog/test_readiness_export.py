@@ -285,7 +285,7 @@ def test_a_start_with_no_recent_file_exports_soon_and_one_with_a_recent_file_doe
 
 
 def test_without_an_exporter_the_scheduler_is_what_it_was(tmp_path: Path) -> None:
-    assert sorted(j.id for j in make_worker(tmp_path).scheduler().get_jobs()) == ["worklog_health"]
+    assert sorted(j.id for j in make_worker(tmp_path).scheduler(retry_missed=False).get_jobs()) == ["worklog_health"]
 
 
 def test_the_export_touches_no_proposal_and_posts_nothing(tmp_path: Path) -> None:
