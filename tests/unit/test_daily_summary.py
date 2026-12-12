@@ -323,7 +323,7 @@ def test_channel_with_no_traffic_produces_an_honest_empty_summary_with_no_model_
     assert "No updates were posted today." in result.content
     assert "No blockers were raised today." in result.content
     assert "No decisions were taken today." in result.content
-    assert "No questions are awaiting an answer today." in result.content
+    assert "No questions or requests are awaiting a reply today." in result.content
     # a silent channel is still a fully populated participation section --
     # "empty" here only ever describes the four content sections.
     assert "no message posted" in result.content
@@ -379,7 +379,7 @@ def test_a_question_with_a_reply_is_no_longer_awaiting_an_answer(db_path):
     # not indistinguishable from "never detected as a question at all"
     # (2026-10-01, see DECISION_LOG.md).
     assert [f.message_id for f in result.answered_questions] == ["m-q2"]
-    assert "## Questions answered today" in result.content
+    assert "## Questions and requests answered today" in result.content
     assert "Should we roll this out today?" in result.content
     assert "answered." in result.content
 
@@ -413,8 +413,8 @@ def test_the_digest_markdown_honestly_says_so_when_nothing_was_answered_today(db
     result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
 
     assert result.answered_questions == []
-    assert "## Questions answered today" in result.content
-    assert "- No questions were answered today." in result.content
+    assert "## Questions and requests answered today" in result.content
+    assert "- No questions or requests were answered today." in result.content
 
 
 @pytest.mark.usefixtures("old_answer_rule")
@@ -1060,7 +1060,7 @@ def test_no_answer_found_leaves_every_question_awaiting(asked_with_replies):
 
     assert sorted(line.message_id for line in result.section_lines["questions"]) == ["m-meet", "m-task"]
     assert result.answered_questions == []
-    assert "- No questions were answered today." in result.content
+    assert "- No questions or requests were answered today." in result.content
 
 
 @pytest.mark.parametrize(

@@ -237,8 +237,8 @@ def generate_weekly_rollup(
     )
     parts.extend(
         _render_fact_list(
-            "Questions that went unanswered all week", facts.unanswered_questions,
-            "No questions went unanswered all week.", name_of,
+            "Questions and requests that went unanswered all week", facts.unanswered_questions,
+            "No questions or requests went unanswered all week.", name_of,
         )
     )
     parts.append("## This week in brief")

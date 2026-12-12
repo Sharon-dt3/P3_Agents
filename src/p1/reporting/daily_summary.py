@@ -89,7 +89,7 @@ _SECTION_TITLES = {
     "what_moved": "What moved",
     "blockers": "Blockers raised",
     "decisions": "Decisions taken",
-    "questions": "Questions still awaiting an answer",
+    "questions": "Questions and requests still awaiting a reply",
 }
 
 # What the prompt calls this section -- matches the WBS row's own
@@ -99,14 +99,14 @@ _SECTION_PROMPT_LABELS = {
     "what_moved": "what moved",
     "blockers": "blockers raised",
     "decisions": "decisions taken",
-    "questions": "questions still awaiting an answer",
+    "questions": "questions and requests still awaiting a reply",
 }
 
 _EMPTY_SECTION_TEXT = {
     "what_moved": "No updates were posted today.",
     "blockers": "No blockers were raised today.",
     "decisions": "No decisions were taken today.",
-    "questions": "No questions are awaiting an answer today.",
+    "questions": "No questions or requests are awaiting a reply today.",
 }
 
 
@@ -248,9 +248,9 @@ def _render_digest_markdown(
         # otherwise invisible distinction provable from the digest
         # itself, not just from the database.
         if section == "questions":
-            parts.append("## Questions answered today")
+            parts.append("## Questions and requests answered today")
             if not answered_questions:
-                parts.append("- No questions were answered today.")
+                parts.append("- No questions or requests were answered today.")
             else:
                 for fact in answered_questions:
                     answer = (question_answers or {}).get(fact.message_id)

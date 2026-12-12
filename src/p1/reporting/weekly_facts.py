@@ -63,6 +63,7 @@ from pathlib import Path
 
 from p1.config.calendar import is_working_day, to_local
 from p1.config.schema import ChannelConfig
+from p1.reporting.restatements import drop_restatements
 from p1.storage.classification_points_repo import ClassificationPointsStore
 from p1.storage.db import DEFAULT_DB_PATH, get_connection
 
@@ -435,6 +436,8 @@ def gather_weekly_facts(
         participation=participation_trend(channel_id, week_end, config, db_path=db_path),
         excluded_members=excluded_members,
         recurring_blockers=recurring_blockers(channel_id, week_end, config, db_path=db_path),
-        decisions=weekly_decisions(channel_id, week_end, config, db_path=db_path),
-        unanswered_questions=unanswered_all_week_questions(channel_id, week_end, config, db_path=db_path),
+        decisions=drop_restatements(weekly_decisions(channel_id, week_end, config, db_path=db_path)),
+        unanswered_questions=drop_restatements(
+            unanswered_all_week_questions(channel_id, week_end, config, db_path=db_path)
+        ),
     )

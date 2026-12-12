@@ -238,7 +238,7 @@ def test_a_channel_with_zero_traffic_produces_an_honest_empty_rollup(db_path):
     assert result.facts.unanswered_questions == []
     assert "No recurring blockers this week." in result.content
     assert "No decisions were taken this week." in result.content
-    assert "No questions went unanswered all week." in result.content
+    assert "No questions or requests went unanswered all week." in result.content
 
 
 def test_rollup_shows_and_briefs_the_model_with_real_names_not_raw_ids(db_path):
@@ -322,7 +322,7 @@ def test_weekly_decisions_and_unanswered_questions_name_who_posted_them(db_path)
     result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
 
     decisions = result.content.split("## Decisions this week")[1].split("## ")[0]
-    questions = result.content.split("## Questions that went unanswered all week")[1].split("## ")[0]
+    questions = result.content.split("## Questions and requests that went unanswered all week")[1].split("## ")[0]
     assert '**Dave Fernando**: "We decided to launch Friday."' in decisions
     assert '**Dave Fernando**: "Are we still shipping Friday?"' in questions
 
@@ -421,3 +421,22 @@ def test_a_long_narrative_is_rejected_and_retried(db_path):
 def test_weekly_narrative_draft_rejects_more_than_three_sentences():
     with pytest.raises(ValueError, match="at most 3 sentences"):
         WeeklyNarrativeDraft(narrative="One. Two. Three. Four.")
+
+
+def test_a_decision_the_same_person_said_twice_one_day_is_listed_once_as_the_fuller_message(db_path):
+    """Live 2026-10-27 (p1-agent-test): a short line and, two minutes later, the whole explanation were both listed."""
+    day = date(2026, 6, 4)
+    short = "we will keep the 5 minute approval poll for now"
+    full = (
+        "We discussed the approval flow today and decided to keep the five minute poll for now instead of moving to "
+        "webhooks. The reasons: webhooks need a tenant admin to approve a new connector."
+    )
+    _seed(db_path, "dec-short", "dave", day, "decision", body=short)
+    _seed(db_path, "dec-full", "dave", day, "decision", body=full)
+    _seed(db_path, "dec-other", "dave", day, "decision", body="We will move the demo to Friday morning for everyone")
+    gateway = _ScriptedGateway([_narrative("The team made decisions this week.")])
+
+    result = generate_weekly_rollup(CHANNEL_ID, WEEK_END, _config(), gateway, db_path=db_path)
+
+    assert [f.message_id for f in result.facts.decisions] == ["dec-full", "dec-other"]
+    assert full in result.content and short not in result.content

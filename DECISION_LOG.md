@@ -6388,3 +6388,15 @@ Compared against `production`, `main` and `qa_testing` of `dt3-channel-summariza
 
 **Takes effect** only when both runners are restarted (the code is Python, not a prompt).
 
+## 2026-12-12 -- Weekly and daily digests: one decision said twice is listed once, and requests are no longer called questions
+
+Found by rendering the week of 24-30 Oct for p1-agent-test with the ported weekly code: Sharon posted a short line ("we will keep the 5 minute approval poll for now") and, two minutes later, the whole explanation, and the roll-up listed both. Two messages of the unanswered-questions list ("Please have a look at ... RSA-188", "URGENT!!! please look at CAG-241 ...") are requests, not questions.
+
+**1. Restatements (`p1/reporting/restatements.py`).** In the weekly roll-up, for decisions and for unanswered questions, a message is dropped when the same person posted a longer message the same local day that contains at least 80% of its content words (stop words removed; "5" and "five" are one word; a message with fewer than four content words is never dropped). The fuller original is kept. Words, not meaning, on purpose: narrow, no model, two different decisions are never merged. Not applied to the daily digest, where the model already merges lines about one thing.
+
+**2. Requests.** The classifier has no label for a request and every label that could hold one is wrong: relabelling "URGENT ... please look at CAG-241" as chatter hides it, as an update files it under progress. So the section is renamed, not the label: daily "Questions and requests still awaiting a reply" and "Questions and requests answered today", weekly "Questions and requests that went unanswered all week", with the empty-section lines to match. Nothing is hidden; the heading is no longer wrong. A separate Requests section would need a new label and prompt change; not done.
+
+**Measured.** The 24-30 Oct week now lists the one decision (the long message) instead of two; the four open items sit under the new heading; the brief says "One decision was reached". Quotes are still cut at about 200 characters (the DigitalT3 fix), so the long decision ends "the delay is..."; raising the limit is one constant if wanted.
+
+**Takes effect** when both runners are restarted.
+
