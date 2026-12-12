@@ -6361,3 +6361,15 @@ Live, 2026-11-10, Reusable Components: "Let me know if you need something." was 
 **Measured on 2-10 Nov (Reusable Components, real model):** 15 questions had a reply, all of them "answered" under the old rule. The check answered 7 and left 8 awaiting, including the meeting question. One is wrong: "Please provide updates in Renewii channel" was taken as an answer although it redirects (the prompt says redirects do not count; the model still took it). One answer quotes an introduction ("Thanks Varada. Answers below.") rather than the answer itself. The weekly "unanswered all week" count has its own rule and is unchanged.
 
 **Code review follow-up (same day).** Text people wrote that the digest prints directly (the answer quote, the answered question, the blocker follow-up quote) now goes through `facts.inert_markdown`, which turns `[words](url)` into `[words] (url)`. Teams does not make that a link, so a message cannot put a disguised link into the summary. Bare URLs stay visible as themselves. An answer whose reply has no stored link is shown without an empty `([source]())`.
+
+## 2026-12-12 -- Classifier prompt v6: an offer of help worded as a question is not a question
+
+After the port of the 10-11 Nov fixes (v5: would the author be left waiting if nobody replied?), a test on 33 messages, each run twice with the real model, showed v5 still labelled "Need any help with the PR?" and "Is there anything I can do to help with the escalation test?" as questions. In the digest such a message is listed as a question awaiting an answer, and the answer check cannot help, because it only judges replies.
+
+**Change.** `chn09_classify_message` v6 adds to the question definition: asking whether someone wants or needs help is an offer (chatter), because the author is fine if nobody answers; a question is one where the author is the one who needs something (a fact, a person's time, a review, a decision).
+
+**Measured.** 11 offer-style messages: 5 right under v3, 7 under v5, 11 under v6. Real questions kept their label, including "Can you help me with the release?" and "Does anyone have time to help with the deployment this afternoon?". Six messages written after v6 and not used to tune it: v6 right on all three offers, no real question lost.
+
+**One message moved.** "We still need to decide whether to ship the pilot with three channels or two." is an update under v6 and a question under v5 (five runs each); two similar messages were already updates under v5. A pending decision worded as a statement can therefore appear under "What moved". Not changed.
+
+**Limits.** All test messages were written for this check; v6's examples are close in wording to some of them. Only newly read messages get the new label: stored labels are not changed. No restart is needed (prompts are read from disk each time).
