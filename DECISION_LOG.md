@@ -6400,3 +6400,7 @@ Found by rendering the week of 24-30 Oct for p1-agent-test with the ported weekl
 
 **Takes effect** when both runners are restarted.
 
+
+## 2026-12-12 -- Weekly roll-up: a quote that was cut says so in its link
+
+A decision or question longer than 200 characters is still quoted short, but the link after it now reads "read the full message" instead of "source", so a reader can see the full original is one click away (the link already went to the original message in Teams). Quotes that were not cut keep the "source" wording. Weekly roll-up only; the daily digest and the participation list are unchanged. Takes effect when both runners are restarted.

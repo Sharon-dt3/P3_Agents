@@ -330,7 +330,7 @@ def test_weekly_decisions_and_unanswered_questions_name_who_posted_them(db_path)
 # --- 2026-11-13 live roll-up fixes ------------------------------------------
 
 
-def test_a_long_quote_is_cut_short_and_gets_a_source_link(db_path):
+def test_a_long_quote_is_cut_short_and_its_link_says_the_full_message_is_there(db_path):
     long_body = "Status report " + "with many words " * 60
     _seed(db_path, "blk-1", "bob", date(2026, 6, 1), "blocker", body=long_body)
     _seed(db_path, "blk-2", "bob", date(2026, 6, 3), "blocker", body="Still blocked on access.")
@@ -341,7 +341,8 @@ def test_a_long_quote_is_cut_short_and_gets_a_source_link(db_path):
     first = next(line for line in blockers.splitlines() if "Status report" in line)
     quote = first.split('"')[1]
     assert quote.endswith("…") and len(quote) <= QUOTE_LIMIT + 1
-    assert "([source](https://teams.microsoft.com/l/message/wksum-channel/blk-1))" in first
+    assert "([read the full message](https://teams.microsoft.com/l/message/wksum-channel/blk-1))" in first
+    assert "([source]" not in first
     assert '"Still blocked on access." ([source](' in blockers
 
 

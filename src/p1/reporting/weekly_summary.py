@@ -82,8 +82,19 @@ def short_quote(text: str, limit: int = QUOTE_LIMIT) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def _source(permalink: str) -> str:
-    return f" ([source]({permalink}))" if permalink else ""
+def _source(permalink: str, *, cut: bool = False) -> str:
+    """The link to the original message. When the quote above it was cut, the
+    link says so, so a reader knows the full text is one click away."""
+    if not permalink:
+        return ""
+    return f" ([read the full message]({permalink}))" if cut else f" ([source]({permalink}))"
+
+
+def _quoted(text: str, permalink: str) -> str:
+    """A short quote in double quotes, followed by its source link."""
+    quote = short_quote(text)
+    cut = quote.endswith("…") and not plain_text(text).rstrip().endswith("…")
+    return f'"{quote}"{_source(permalink, cut=cut)}'
 
 
 class WeeklyNarrativeDraft(BaseModel):
@@ -164,7 +175,7 @@ def _render_recurring_blockers(blockers: list[RecurringBlocker], name_of: NameOf
             lines.append(f"- **{name_of(blocker.author_id)}** raised a blocker on more than one day this week ({days_str}):")
             permalinks = blocker.permalinks or ("",) * len(blocker.quotes)
             for quote, permalink in zip(blocker.quotes, permalinks):
-                lines.append(f'  - "{short_quote(quote)}"{_source(permalink)}')
+                lines.append(f"  - {_quoted(quote, permalink)}")
     lines.append("")
     return lines
 
@@ -178,7 +189,7 @@ def _render_fact_list(
     else:
         for fact in facts:
             lines.append(
-                f'- {fact.date}, **{name_of(fact.author_id)}**: "{short_quote(fact.body_raw)}"{_source(fact.permalink)}'
+                f"- {fact.date}, **{name_of(fact.author_id)}**: {_quoted(fact.body_raw, fact.permalink)}"
             )
     lines.append("")
     return lines
