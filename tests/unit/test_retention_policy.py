@@ -167,7 +167,7 @@ def test_save_records_who_and_show_then_reports_it(db_path, tmp_path, capsys):
 
     code, said = _run(_cli(), db_path, tmp_path, "save", "--days=60", "--updated-by", "Sharon Silva", capsys=capsys)
 
-    assert code == 0 and "60 days" in said["said"]
+    assert code == 0 and "60 days" in said["said"] and said["changed"] is True
     assert said["retention"]["days"] == 60 and said["retention"]["set_by"] == "Sharon Silva"
     assert said["retention"]["now_deletable"]["messages"] == 1
     assert _count(db_path, "messages") == 1  # saving the setting deletes nothing; the nightly job does
@@ -179,7 +179,7 @@ def test_save_the_same_thing_again_changes_nothing_and_adds_no_audit_row(db_path
 
     code, said = _run(cli, db_path, tmp_path, "save", "--days=60", "--updated-by", "Sharon Silva", capsys=capsys)
 
-    assert code == 0 and said["said"].startswith("Nothing to change")
+    assert code == 0 and said["changed"] is False and said["said"].startswith("Nothing to change")
     assert _count(db_path, "audit") == 1
 
 

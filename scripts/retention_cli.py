@@ -82,14 +82,14 @@ def cmd_save(args: argparse.Namespace) -> int:
         days = _days(args.days)
         before = current_setting(args.db_path)
         if before is not None and before.days == days:
-            _say(ok=True, said="Nothing to change: that is already the setting.", retention=_shown(args.db_path, args.cache_dir))
+            _say(ok=True, changed=False, said="Nothing to change: that is already the setting.", retention=_shown(args.db_path, args.cache_dir))
             return 0
         save_setting(days, args.updated_by, args.db_path)
     except RetentionConfigError as problem:
         _say(ok=False, said=str(problem))
         return 1
     said = "Deletion is off." if days is None else f"Messages are kept for {days} days; older ones are deleted each night."
-    _say(ok=True, said=said, retention=_shown(args.db_path, args.cache_dir))
+    _say(ok=True, changed=True, said=said, retention=_shown(args.db_path, args.cache_dir))
     return 0
 
 
