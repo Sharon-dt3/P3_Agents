@@ -977,6 +977,21 @@ def test_every_digest_line_starts_with_its_authors_real_name(db_path):
     assert "- **Bob Silva:** Blocked on the staging credentials rotating. ([source](https://t/m-blocker))" in result.content
 
 
+def test_a_display_name_cannot_add_a_link_or_a_new_line_to_the_digest(db_path):
+    _set_name(db_path, "alice", "Alice [open this](http://evil.example)\n## Decisions")
+    _seed_fact(
+        db_path, message_id="m-update", author_id="alice", label="update",
+        body="Deployed the export job to staging.", permalink="https://t/m-update",
+    )
+    gateway = FakeGateway([_draft(_line("m-update", "Deployed the export job to staging.")), _draft(), _draft(), _draft()])
+
+    result = generate_daily_summary(CHANNEL_ID, DAY, make_config(), gateway, db_path=db_path)
+
+    assert "[open this](" not in result.content
+    assert "\n## Decisions\n" not in result.content
+    assert "- **Alice \\[open this\\]\\(http://evil.example\\) \\#\\# Decisions:**" in result.content
+
+
 def test_the_name_comes_from_the_lines_message_not_from_what_the_model_wrote(db_path):
     """The model cannot attach the wrong person: the name is the cited message's author."""
     _set_name(db_path, "bob", "Bob Silva")

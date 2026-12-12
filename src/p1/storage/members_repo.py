@@ -29,13 +29,14 @@ from pathlib import Path
 
 import yaml
 
+from p1.security.untrusted_text import safe_display_name
 from p1.storage.db import DEFAULT_DB_PATH, get_connection
 
 KNOWN_NAMES_PATH = Path("config/known_member_names.yaml")
 
 
-def resolve_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> str:
-    """This person's current members.display_name -- a real name once
+def stored_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> str:
+    """This person's current members.display_name, exactly as stored -- a real name once
     either a real Graph sync or apply_known_names() has corrected the
     auto-registered placeholder (see messages_repo.py's own
     _ensure_member_exists docstring), still just their AAD id
@@ -55,6 +56,12 @@ def resolve_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PAT
     finally:
         conn.close()
     return row["display_name"] if row and row["display_name"] else member_id
+
+
+def resolve_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> str:
+    """The name to print in a digest or a Teams message: the stored name (see stored_display_name) made safe,
+    because people choose their own display names and a name must not be able to add formatting or links."""
+    return safe_display_name(stored_display_name(member_id, db_path=db_path))
 
 
 def load_known_names(path: str | Path = KNOWN_NAMES_PATH) -> dict[str, str]:

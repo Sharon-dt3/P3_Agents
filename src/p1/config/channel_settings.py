@@ -18,7 +18,7 @@ from typing import Any
 from p1.config.loader import ChannelConfigStore
 from p1.config.schema import ChannelConfig
 from p1.storage.db import DEFAULT_DB_PATH
-from p1.storage.members_repo import resolve_display_name
+from p1.storage.members_repo import stored_display_name
 
 ROSTER_LIMIT = 200
 """The most people one channel's roster may have through this page."""
@@ -36,7 +36,7 @@ def _clock(value: time) -> str:
 
 
 def _person(member_id: str, db_path: str | Path) -> dict[str, str]:
-    return {"member_id": member_id, "name": resolve_display_name(member_id, db_path=db_path)}
+    return {"member_id": member_id, "name": stored_display_name(member_id, db_path=db_path)}
 
 
 def describe(config: ChannelConfig, db_path: str | Path) -> dict[str, Any]:

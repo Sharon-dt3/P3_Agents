@@ -6404,3 +6404,15 @@ Found by rendering the week of 24-30 Oct for p1-agent-test with the ported weekl
 ## 2026-12-12 -- Weekly roll-up: a quote that was cut says so in its link
 
 A decision or question longer than 200 characters is still quoted short, but the link after it now reads "read the full message" instead of "source", so a reader can see the full original is one click away (the link already went to the original message in Teams). Quotes that were not cut keep the "source" wording. Weekly roll-up only; the daily digest and the participation list are unchanged. Takes effect when both runners are restarted.
+
+## 2026-12-12 -- A person's display name is made safe before it goes into a digest
+
+People choose their own Teams display names, and the digests, the participation list, the weekly roll-up and the escalation messages printed them unchanged. A name such as "Eve [click](http://...)" or one with a line break and "## Decisions" could add a link, bold text or a new section to a digest read by a client.
+
+`p1/security/untrusted_text.py` adds `safe_display_name` (ported from DigitalT3's `main`, with one addition: zero-width and left-to-right / right-to-left override characters are also turned into spaces, because those can make a name read as someone else's). Line breaks and invisible characters become a space, the name is cut at 80 characters, and Markdown and HTML punctuation is backslash-escaped. Ordinary names ("Sharon Silva", "O'Brien", "Jean-Luc") come out unchanged.
+
+`members_repo` now has two lookups: `stored_display_name` (exactly what was saved; the DEB channel settings page uses it, since that page escapes text itself) and `resolve_display_name` (the stored name made safe; every digest and message uses it, so no call site changed). Nothing already stored is rewritten.
+
+Not ported: DigitalT3's `<untrusted_message>` fencing of message text. Tested on a copy on 2026-12-12: the live classifier prompt (v6) and the daily summary prompt (v7) were not steered by 8 and 6 attack messages, and the fenced versions did no better. Revisit if outsiders' messages ever reach a channel.
+
+**Takes effect** when both runners are restarted.
