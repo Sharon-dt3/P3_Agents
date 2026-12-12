@@ -314,7 +314,6 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
     A fetch failure here skips this tick's nudge AND escalation work
     (both need a config), logged once, rather than only one of them
     silently running against no config."""
-    today = date.today()  # noqa: DTZ011
     try:
         config = ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=db_path)
     except Exception as exc:  # noqa: BLE001
@@ -322,26 +321,39 @@ def _run_nudges_and_escalations(*, publisher, db_path: str) -> None:
         _log("[escalation] SKIPPED -- config load failed this tick")
         return
 
-    _record_start("nudge", config)
-    failure: Exception | None = None  # the first thing that went wrong in this tick, for the run record
+    # The day this run was due, read once and kept through every retry, as the digest does: a retry that falls after
+    # midnight still belongs to the day it was due.
+    day = due_day("nudge", config, datetime.now(timezone.utc))
+    _record_start("nudge", config, day)  # once for the run, not for each attempt
+    failure: Exception | None = None
+    for attempt in range(1, _JOB_ATTEMPTS + 1):
+        failure = _nudge_and_escalate_once(config, publisher, db_path, day)
+        if failure is None:
+            break
+        if attempt < _JOB_ATTEMPTS:
+            _log(f"[nudge] attempt {attempt}/{_JOB_ATTEMPTS} FAILED -- trying again in {_JOB_RETRY_WAIT_SECONDS // 60} min")
+            time.sleep(_JOB_RETRY_WAIT_SECONDS)
+    _record_run("nudge", config, failure=failure, day=day)
+
+
+def _nudge_and_escalate_once(config, publisher, db_path: str, day: date) -> Exception | None:
+    """One attempt at the nudges and then the escalations. Returns the first thing that went wrong, or None. Safe to
+    repeat: a nudge or escalation already sent for this person today is recognised and not sent again, so a retry
+    only does what the failed attempt did not."""
+    failure: Exception | None = None
     try:
-        nudge_results = run_nudge_job(CHANNEL_ID, config, publisher, day=today, db_path=db_path)
-        for r in nudge_results:
-            who = r.member_id or "(channel-level)"
-            _log(f"[nudge] {r.date} {who}: {r.status} -- {r.detail}")
+        for r in run_nudge_job(CHANNEL_ID, config, publisher, day=day, db_path=db_path):
+            _log(f"[nudge] {r.date} {r.member_id or '(channel-level)'}: {r.status} -- {r.detail}")
     except Exception as exc:  # noqa: BLE001
         failure = exc
         _log(f"[nudge] FAILED -- {type(exc).__name__}: {exc}")
-
     try:
-        escalation_results = run_escalation_job(CHANNEL_ID, config, publisher, day=today, db_path=db_path)
-        for r in escalation_results:
-            who = r.member_id or "(channel-level)"
-            _log(f"[escalation] {r.date} {who}: {r.status} -- {r.detail}")
+        for r in run_escalation_job(CHANNEL_ID, config, publisher, day=day, db_path=db_path):
+            _log(f"[escalation] {r.date} {r.member_id or '(channel-level)'}: {r.status} -- {r.detail}")
     except Exception as exc:  # noqa: BLE001
         failure = failure or exc
         _log(f"[escalation] FAILED -- {type(exc).__name__}: {exc}")
-    _record_run("nudge", config, failure=failure)
+    return failure
 
 
 # One publishing job at a time in this process: the scheduled digest job, its

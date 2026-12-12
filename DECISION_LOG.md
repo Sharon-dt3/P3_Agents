@@ -6438,3 +6438,13 @@ Retention (`4649f9a`) could only be switched on by someone with a terminal. The 
 **Nightly job.** Both live runners schedule `run_retention_job` at 03:30 in the channel's time zone (nobody posts then). It does nothing without a period, never raises, and logs one line when it deletes. The two runners share the database, so the second to run finds nothing left. Saving the setting deletes nothing by itself; the next 03:30 does.
 
 Takes effect when both runners are restarted. `scripts/retention.py` now also reads the setting made in DEB.
+
+## 2026-12-12 -- The nudge and escalation check retries, as the digest does
+
+On 12 Dec 2026 the 17:30 nudge-and-escalation check of p1-agent-test hit the same network drop as the digest ("could not reach the Power Automate flow"). The digest has three attempts and a catch-up every five minutes; this check tried once, gave up, and DEB kept it under "What failed" (a failed run is made up only by a later run of the same job and due time, and there never was one).
+
+Both live runners now run the check as up to three attempts, two minutes apart (`_JOB_ATTEMPTS`, `_JOB_RETRY_WAIT_SECONDS`, the digest's own numbers). An attempt is `_nudge_and_escalate_once`: nudges, then escalations, returning the first failure. A retry is safe because a nudge or escalation already sent to a person today is recognised (`already_sent`, keyed on the person and the day) and not sent again, so a retry only does what the failed attempt did not. The day the run was due is read once (`due_day`, as the digest does) and kept through every attempt and into the run record, so an attempt after midnight is still that day's. The run is noted as started once and recorded once: as done if any attempt got through, else as failed with the last attempt's failure. A config that cannot be loaded still skips the check without retrying, as before.
+
+Not added: a five-minute catch-up like the digest's. The nudge is a reminder for the day's window; if all three attempts fail, a reminder at night would be unwelcome. It is recorded as failed and shows under "What failed" for 24 hours.
+
+**Takes effect** when both runners are restarted.
