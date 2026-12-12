@@ -6416,3 +6416,13 @@ People choose their own Teams display names, and the digests, the participation 
 Not ported: DigitalT3's `<untrusted_message>` fencing of message text. Tested on a copy on 2026-12-12: the live classifier prompt (v6) and the daily summary prompt (v7) were not steered by 8 and 6 attack messages, and the fenced versions did no better. Revisit if outsiders' messages ever reach a channel.
 
 **Takes effect** when both runners are restarted.
+
+## 2026-12-12 -- Retention: old message text can be deleted, off until a period is set
+
+Until now every message, label and cached model response was kept forever. For a product that reads clients' channels the owner of that data has to be able to say how long it is kept.
+
+`p1/storage/retention.py` (ported from DigitalT3's `main`, trimmed to this schema) and `scripts/retention.py`. For messages posted before the cutoff it deletes the message, its classification and its classification points (the search index follows through the `messages_fts_ad` trigger), and it deletes cached model responses older than the cutoff, because they carry quotes from those messages. Kept: digests, proposals, the write log, the audit trail, participation and nudge records. Digests and proposals do quote people, and the `data/p1_live.db.bak.*` copies hold whole databases; neither is touched. A limit for them is a separate decision.
+
+There is no default period. `P1_RETENTION_DAYS` has to be set on purpose; unset, nothing is deleted. `--dry-run` counts and deletes nothing. The cutoff compares real instants (julianday, so a "+05:30" and a "Z" time compare correctly) and a posted_at that cannot be read is kept, never deleted. It is safe to run twice.
+
+Not wired to a schedule and not run on live data. Dry run on a copy of the live database, 12 Dec 2026 (478 messages from 16 Sep): 14 days would delete 345, 30 days 269, 60 days 171, 90 days none. Choose a period of at least 35 days: the weekly roll-up compares this week with the weeks before it, and it needs those weeks' participation (kept) but also the week's own messages.
