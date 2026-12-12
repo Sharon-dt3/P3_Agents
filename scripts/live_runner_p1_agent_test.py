@@ -90,6 +90,7 @@ from p1.detection.pipeline import classify_and_persist
 from p1.escalations.escalation_job import run_escalation_job
 from p1.full_cycle import run_once
 from p1.governance.scope_gate import ScopedTeamsReader
+from p1.ingestion.member_names import MemberNameRefresher
 from p1.ingestion.sync import sync_channel, sync_channel_replies
 from p1.llm.gateway import LLMGateway
 from p1.nudges.nudge_job import run_nudge_job
@@ -242,6 +243,8 @@ def _ingest_and_classify(*, tenant_id: str, client_id: str, team_id: str, gatewa
         reply_count = sync_channel_replies(reader, CHANNEL_ID, root_ids, message_store)
         _log(f"[ingest] {reply_count} reply message(s) synced across {len(root_ids)} thread(s)")
 
+        _member_names.refresh(reader, CHANNEL_ID, db_path, _log)
+
         messages = _load_channel_messages(db_path, CHANNEL_ID)
         # reuse_model_verdicts: a message the model already judged (and that has not
         # been edited) keeps its verdict -- otherwise every tick re-sent every
@@ -347,6 +350,7 @@ _publishing_lock = threading.Lock()
 # Held while ingesting, so the 5-minute poll tick and a pre-digest refresh never
 # sync the same channel at the same time.
 _ingest_lock = threading.Lock()
+_member_names = MemberNameRefresher()
 
 # Set by main(): pulls the latest Teams messages and classifies them. Called at
 # the start of every publishing attempt so a digest is built from CURRENT data,

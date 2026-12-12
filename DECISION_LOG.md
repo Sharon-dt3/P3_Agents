@@ -6373,3 +6373,18 @@ After the port of the 10-11 Nov fixes (v5: would the author be left waiting if n
 **One message moved.** "We still need to decide whether to ship the pilot with three channels or two." is an update under v6 and a question under v5 (five runs each); two similar messages were already updates under v5. A pending decision worded as a statement can therefore appear under "What moved". Not changed.
 
 **Limits.** All test messages were written for this check; v6's examples are close in wording to some of them. Only newly read messages get the new label: stored labels are not changed. No restart is needed (prompts are read from disk each time).
+
+## 2026-12-12 -- Three more fixes from the DigitalT3 repository: two taken, one left out
+
+Compared against `production`, `main` and `qa_testing` of `dt3-channel-summarization-agent` (read only). Their fixes are written for `scripts/worker.py`, the generic worker, which this line does not run, so each was checked against the two live runners first.
+
+**1. Taken (smaller): a message the model now calls noise loses its old label.** Noise is not stored, so an edited message that was a signal and is now noise kept its old classification and per-point rows, and the digest went on reporting it. `ClassificationStore.discard()` removes both in one transaction and the pipeline calls it when the model's verdict is noise. Their fix (76e56e4) rests on a `model_noise_verdicts` table from an earlier migration that this line does not have, so it was not cherry-picked; this is the part that fixes the stale label. It does not remember noise verdicts, so a noise message is still judged again on later ticks, as before.
+
+**2. Taken: real names refreshed on every ingest (7d004ff).** Graph's feed carries no name, so a first-time author is stored under their id. `MemberNameRefresher` (new, `p1/ingestion/member_names.py`, called by both runners after the reply sync and before the labels) takes names from the channel's Graph member list when `ChannelMember.Read.All` is granted, then applies `config/known_member_names.yaml` to any name still on its placeholder. Differences from theirs: one shared module, not a copy in each runner; a failed member list is logged once and not asked for again for an hour, so a permission that is not granted does not add a failing call to every five-minute tick. Nothing in it can stop an ingest.
+
+**3. Left out: new replies to threads from before `history_start` (f52c9be).** `history_start` does not exist in this line and no channel here sets it, and every root message is stored, so a late reply to any thread is already fetched. Taking the fix would mean taking `history_start` itself, a table and a migration, for no change. Revisit if a channel is ever started from a set date.
+
+**Checked.** Full suite green. Tests: an edited signal that becomes noise loses its label and points; other messages keep theirs; names from Graph, the back-off, recovery, the names file as backstop, a broken file, and both runners calling the refresher between the reply sync and the labels. Each of the three kinds was shown to fail with the change taken out.
+
+**Takes effect** only when both runners are restarted (the code is Python, not a prompt).
+

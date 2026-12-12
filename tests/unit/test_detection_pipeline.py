@@ -241,6 +241,49 @@ def test_an_edit_after_the_verdict_is_rejudged_and_then_stops_being_rejudged(db_
     assert again.calls == 0
 
 
+def _points_for(db_path, message_id) -> list:
+    conn = get_connection(db_path)
+    try:
+        return conn.execute("SELECT * FROM classification_points WHERE message_id = ?", (message_id,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_an_edit_the_model_now_calls_noise_drops_the_old_label_and_its_points(db_path):
+    """A message that was a signal, then edited into noise, must not stay in the digest under its old label."""
+    message = make_message(body="Finished the auth flow. Blocked on the staging account though.")
+    _seed_messages(db_path, [message])
+    first = FakeGateway([
+        '{"label": "update", "confidence": 0.9, "points": ['
+        '{"label": "blocker", "point_text": "Blocked on the staging account", "confidence": 0.8}]}'
+    ])
+    classify_and_persist([message], make_config(), first, db_path=db_path, reuse_model_verdicts=True)
+    assert _classification_rows(db_path)[message.id]["label"] == "update"
+    assert len(_points_for(db_path, message.id)) == 1
+    _backdate_classification(db_path, message.id, "2026-06-02 01:00:00")
+
+    edited = make_message(body="asdkjfh qqweoiuqwe garbled", edited_at="2026-06-02T02:00:00Z")
+    outcomes = classify_and_persist(
+        [edited], make_config(), FakeGateway(['{"label": "noise", "confidence": 0.8}']),
+        db_path=db_path, reuse_model_verdicts=True,
+    )
+
+    assert outcomes[0].label == "noise" and outcomes[0].persisted is False
+    assert message.id not in _classification_rows(db_path)
+    assert _points_for(db_path, message.id) == []
+
+
+def test_a_noise_verdict_leaves_other_messages_labels_alone(db_path):
+    keep = make_message(id="keep", body="Finished the auth flow, running the tests now.")
+    noisy = make_message(id="noisy", body="asdkjfh qqweoiuqwe garbled")
+    _seed_messages(db_path, [keep, noisy])
+    gateway = FakeGateway(['{"label": "update", "confidence": 0.9}', '{"label": "noise", "confidence": 0.8}'])
+
+    classify_and_persist([keep, noisy], make_config(), gateway, db_path=db_path)
+
+    assert set(_classification_rows(db_path)) == {"keep"}
+
+
 def test_rules_are_still_reevaluated_for_a_message_that_has_a_stored_model_verdict(db_path):
     """A config change can newly settle a message; reuse must never freeze
     that out. Here the message was model-judged, then the roster changes

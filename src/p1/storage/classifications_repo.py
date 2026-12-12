@@ -56,6 +56,20 @@ class ClassificationStore:
         finally:
             conn.close()
 
+    def discard(self, message_id: str) -> None:
+        """Forget a message's classification and its per-point breakdown, in one transaction.
+
+        For a message the model now calls noise that was a signal before (an edit, a changed mind):
+        noise is never stored, so without this the old label would stay and the digest would keep
+        reporting the message under it."""
+        conn = get_connection(self._db_path)
+        try:
+            conn.execute("DELETE FROM classification_points WHERE message_id = ?", (message_id,))
+            conn.execute("DELETE FROM classifications WHERE message_id = ?", (message_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
     def model_verdicts(self) -> dict[str, tuple[str, float | None, str]]:
         """message_id -> (label, confidence, classified_at) for every row a
         MODEL settled (method='model'). classified_at is when the row was

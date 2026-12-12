@@ -140,6 +140,8 @@ def classify_and_persist(
         uncertain = is_uncertain(result.confidence)
 
         if result.label == CLASSIFIER_NOISE_LABEL:
+            # An edited message that was a signal before and is noise now must not keep its old label.
+            store.discard(message.id)
             outcomes.append(
                 ClassificationOutcome(
                     message_id=message.id,

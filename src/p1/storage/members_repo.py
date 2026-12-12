@@ -96,3 +96,27 @@ def apply_known_names(*, db_path: str | Path = DEFAULT_DB_PATH, known_names_path
     finally:
         conn.close()
     return updated
+
+
+def update_display_names(names: dict[str, str], *, db_path: str | Path = DEFAULT_DB_PATH) -> int:
+    """Records real display names from a Graph member listing (member_id -> name), creating any
+    member not seen yet. Graph is the source of truth for a name, so this overwrites the
+    auto-registered placeholder and any older name; an empty name is ignored. Returns the number of
+    rows changed."""
+    conn = get_connection(db_path)
+    try:
+        changed = 0
+        for member_id, display_name in names.items():
+            if not member_id or not display_name:
+                continue
+            cursor = conn.execute(
+                "INSERT INTO members (id, display_name) VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name "
+                "WHERE members.display_name != excluded.display_name",
+                (member_id, display_name),
+            )
+            changed += cursor.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return changed
