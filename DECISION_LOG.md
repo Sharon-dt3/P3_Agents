@@ -6426,3 +6426,15 @@ Until now every message, label and cached model response was kept forever. For a
 There is no default period. `P1_RETENTION_DAYS` has to be set on purpose; unset, nothing is deleted. `--dry-run` counts and deletes nothing. The cutoff compares real instants (julianday, so a "+05:30" and a "Z" time compare correctly) and a posted_at that cannot be read is kept, never deleted. It is safe to run twice.
 
 Not wired to a schedule and not run on live data. Dry run on a copy of the live database, 12 Dec 2026 (478 messages from 16 Sep): 14 days would delete 345, 30 days 269, 60 days 171, 90 days none. Choose a period of at least 35 days: the weekly roll-up compares this week with the weeks before it, and it needs those weeks' participation (kept) but also the week's own messages.
+
+## 2026-12-12 -- Retention can be set from DEB, and the runners clean up nightly
+
+Retention (`4649f9a`) could only be switched on by someone with a terminal. The period is the data owner's decision, so it must be something an approver sets in DEB.
+
+**The setting** is one `retention.set` row in the `audit` table (who, the period or off, when); the newest row is the setting and the older ones are the history, so no new table and no migration on the live database. `p1/storage/retention_policy.py`. A person's setting beats `P1_RETENTION_DAYS`, which stays as the fallback when nobody has set one; with neither, nothing is deleted. A period under 35 days or over 3650 is refused with a sentence, because the weekly roll-up compares this week with the weeks before it.
+
+**`scripts/retention_cli.py`**, the command DEB runs (it never opens this database): `show` (the setting, who set it, and how many messages the nightly job would delete now), `preview --days=N` (counts, deletes nothing), `save --days=N|off --updated-by <who>` (writes the audit row; a repeat of the current setting writes nothing). Each prints one JSON line.
+
+**Nightly job.** Both live runners schedule `run_retention_job` at 03:30 in the channel's time zone (nobody posts then). It does nothing without a period, never raises, and logs one line when it deletes. The two runners share the database, so the second to run finds nothing left. Saving the setting deletes nothing by itself; the next 03:30 does.
+
+Takes effect when both runners are restarted. `scripts/retention.py` now also reads the setting made in DEB.

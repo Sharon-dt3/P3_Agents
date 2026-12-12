@@ -4,7 +4,8 @@
     python scripts/retention.py               # delete, using P1_RETENTION_DAYS
 
 P1_DB_PATH picks the database (default data/p1_live.db); P1_CACHE_DIR the model-response cache
-(default data/cache/llm). Without P1_RETENTION_DAYS nothing is deleted.
+(default data/cache/llm). The period is the one set in DEB, else P1_RETENTION_DAYS; with neither,
+nothing is deleted.
 
 Exit codes: 0 done (or retention not configured), 1 failed, 2 bad configuration.
 """
@@ -24,12 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packages" / "sp
 def main(argv: list[str] | None = None) -> int:
     from dotenv import load_dotenv
 
-    from p1.storage.retention import (
-        DEFAULT_CACHE_DIR,
-        RetentionConfigError,
-        purge_expired,
-        retention_days_from_env,
-    )
+    from p1.storage.retention import DEFAULT_CACHE_DIR, RetentionConfigError, purge_expired
+    from p1.storage.retention_policy import effective_days
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="count only; delete nothing")
@@ -37,18 +34,19 @@ def main(argv: list[str] | None = None) -> int:
 
     load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    db_path = os.environ.get("P1_DB_PATH", "data/p1_live.db")
     try:
-        days = retention_days_from_env()
+        days = effective_days(db_path)
     except RetentionConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if days is None:
-        print("P1_RETENTION_DAYS is not set; nothing to do. The period is the data owner's decision.")
+        print("No retention period is set (in DEB, or P1_RETENTION_DAYS); nothing to do. The period is the data owner's decision.")
         return 0
     try:
         purge_expired(
             days,
-            db_path=os.environ.get("P1_DB_PATH", "data/p1_live.db"),
+            db_path=db_path,
             cache_dir=os.environ.get("P1_CACHE_DIR", str(DEFAULT_CACHE_DIR)),
             dry_run=args.dry_run,
         )

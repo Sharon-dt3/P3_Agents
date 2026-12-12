@@ -91,6 +91,7 @@ from p1.escalations.escalation_job import run_escalation_job
 from p1.full_cycle import run_once
 from p1.governance.scope_gate import ScopedTeamsReader
 from p1.ingestion.member_names import MemberNameRefresher
+from p1.storage.retention_job import run_retention_job
 from p1.ingestion.sync import sync_channel, sync_channel_replies
 from p1.llm.gateway import LLMGateway
 from p1.nudges.nudge_job import run_nudge_job
@@ -369,6 +370,7 @@ _NETWORK_WAIT_SECONDS = 30
 _CACHE_BUSY_RETRY_SECONDS = 5  # the wait for the cache already lasted a minute; this only stops a tight loop
 
 _JOB_ATTEMPTS = 3
+RETENTION_HOUR, RETENTION_MINUTE = 3, 30  # local time of the channel: nobody posts then
 _JOB_RETRY_WAIT_SECONDS = 120
 
 
@@ -578,6 +580,16 @@ def main(argv: list[str] | None = None) -> int:
         kwargs={"publisher": publisher, "db_path": LIVE_DB_PATH},
         # Same reasoning as spine.scheduling.scheduler.build_scheduler's own
         # digest job -- see DECISION_LOG.md, 2026-09-23.
+        misfire_grace_time=6 * 3600,
+    )
+
+    # The nightly clean-up of message text older than the period a person set in DEB. With no period set it does
+    # nothing. Both runners share the database, so the second to run finds nothing left to delete.
+    scheduler.add_job(
+        run_retention_job,
+        trigger=CronTrigger(hour=RETENTION_HOUR, minute=RETENTION_MINUTE, timezone=ZoneInfo(config.timezone)),
+        id=f"retention:{CHANNEL_ID}",
+        kwargs={"db_path": LIVE_DB_PATH, "log": _log},
         misfire_grace_time=6 * 3600,
     )
 
