@@ -22,6 +22,10 @@ the code level too, not just at the Azure AD app-registration level.
 
 from __future__ import annotations
 
+import logging
+import re
+from urllib.parse import urlsplit
+
 import httpx
 from spine.approval.kill_switch import kill_switch_pressed
 from spine.approval.write_guard import KillSwitchPressedError
@@ -30,6 +34,28 @@ from p1.adapters.teams_publisher import TeamsPublisher
 
 CHANNEL_POST = "channel_post"
 DIRECT_MESSAGE = "direct_message"
+
+# A flow's address carries its signature, which is all anyone needs to post through it. Errors get logged and shown,
+# so no address, and no signature on its own, is ever put in one.
+_SECRET = re.compile(r"""https?://[^\s'"<>]+|(?<=sig=)[^&\s'"<>]+""", re.IGNORECASE)
+
+
+_SIGNATURE = re.compile(r"""(?<=sig=)[^&\s'"<>]+""", re.IGNORECASE)
+
+
+def _hidden(text: str) -> str:
+    return _SECRET.sub("<hidden>", text)
+
+
+def _hide_signature(record: logging.LogRecord) -> bool:
+    """httpx logs each request's whole address at INFO, which some of these programs switch on."""
+    message = record.getMessage()
+    if _SIGNATURE.search(message):
+        record.msg, record.args = _SIGNATURE.sub("<hidden>", message), ()
+    return True
+
+
+logging.getLogger("httpx").addFilter(_hide_signature)
 
 
 class PowerAutomatePublishError(Exception):
@@ -63,15 +89,18 @@ class PowerAutomateTeamsPublisher(TeamsPublisher):
             )
         except httpx.RequestError as exc:
             raise PowerAutomatePublishError(
-                f"could not reach the Power Automate flow at {self._flow_url!r}: {type(exc).__name__}: {exc}"
-            ) from exc
+                f"could not reach the Power Automate flow on {self._host()}: {type(exc).__name__}: {_hidden(str(exc))}"
+            ) from None  # a traceback would print the original error, which is not cleaned
 
         if resp.status_code >= 400:
             raise PowerAutomatePublishError(
-                f"Power Automate flow at {self._flow_url!r} returned HTTP {resp.status_code}: {resp.text}"
+                f"Power Automate flow on {self._host()} returned HTTP {resp.status_code}: {_hidden(resp.text)}"
             )
 
         try:
             return resp.json()
         except ValueError:
             return {"ok": True, "status_code": resp.status_code}
+
+    def _host(self) -> str:
+        return urlsplit(self._flow_url).hostname or "an unreadable address"

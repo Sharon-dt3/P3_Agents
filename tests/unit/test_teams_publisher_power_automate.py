@@ -8,6 +8,8 @@ request-building/response-handling code is exercised for real.
 from __future__ import annotations
 
 import json
+import logging
+import traceback
 
 import httpx
 import pytest
@@ -86,3 +88,36 @@ def test_a_non_json_response_body_still_returns_a_dict():
     result = publisher.post_channel_message("c1", "hello")
 
     assert result == {"ok": True, "status_code": 200}
+
+
+SIGNED_URL = "https://prod.example.invalid/workflows/abc/invoke?api-version=1&sig=SECRETSIGNATURE"
+
+
+def _signed_publisher(handler) -> PowerAutomateTeamsPublisher:
+    return PowerAutomateTeamsPublisher(SIGNED_URL, client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def _unreachable(request):
+    raise httpx.ConnectError(f"no route to {request.url}")
+
+
+def _refused(request):
+    return httpx.Response(401, text=f"bad signature for {request.url} (sig=SECRETSIGNATURE)")
+
+
+@pytest.mark.parametrize("handler", [_unreachable, _refused])
+def test_an_error_names_the_host_and_never_the_flows_address_or_signature(handler):
+    with pytest.raises(PowerAutomatePublishError) as raised:
+        _signed_publisher(handler).post_channel_message("c1", "hello")
+
+    printed = "".join(traceback.format_exception(raised.value))  # what a log would get, causes included
+    assert "prod.example.invalid" in str(raised.value)
+    assert "SECRETSIGNATURE" not in printed and "/workflows/" not in str(raised.value)
+
+
+def test_the_request_log_never_holds_the_signature(caplog):
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        _signed_publisher(lambda request: httpx.Response(200, json={"ok": True})).post_channel_message("c1", "hello")
+
+    assert "HTTP Request: POST" in caplog.text and "sig=<hidden>" in caplog.text
+    assert "SECRETSIGNATURE" not in caplog.text
