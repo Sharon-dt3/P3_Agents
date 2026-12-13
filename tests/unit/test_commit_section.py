@@ -3,13 +3,20 @@
 import os
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 
-from p1.reporting.commit_section import ENV_REPOS, commit_section
+from p1.reporting.commit_history import ENV_HISTORY_DIR, readable
+from p1.reporting.commit_section import ENV_AUTHORS, ENV_REPOS, commit_section
 
 DAY = date(2026, 12, 12)
 CHANNEL = "19:abc@thread.tacv2"
+
+
+@pytest.fixture(autouse=True)
+def _nobody_named(monkeypatch):
+    monkeypatch.delenv(ENV_AUTHORS, raising=False)
 
 
 def git(repo, *args, who="Ada", when="2026-12-12T10:00:00+05:30"):
@@ -124,3 +131,64 @@ def test_a_folder_that_cannot_be_read_is_named_and_the_rest_are_still_listed(mon
     text = section(monkeypatch, repo, plain)
 
     assert "first" in text and "- Not read: not_a_repo." in text
+
+
+def test_only_the_named_peoples_commits_are_listed_each_under_the_members_name(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path / "r", ("one", {"who": "ada-lovelace"}), ("two", {"who": "Ada L"}), ("three", {"who": "Somebody Else"}))
+    monkeypatch.setenv(ENV_AUTHORS, "Ada Lovelace=Ada-Lovelace|ada l")
+
+    text = section(monkeypatch, repo)
+
+    assert text.startswith("## Commits (2)\n**Ada Lovelace** (2)\n- ")
+    assert "three" not in text and "Somebody Else" not in text
+
+
+def test_a_day_with_only_other_peoples_commits_says_none_by_members(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path / "r", ("one", {"who": "Somebody Else"}))
+    monkeypatch.setenv(ENV_AUTHORS, "Ada Lovelace=ada")
+
+    assert "- No commits by this channel's members today." in section(monkeypatch, repo)
+
+
+def test_a_commit_in_two_copies_of_a_repository_is_listed_once(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path / "r", ("first", {}))
+    subprocess.run(["git", "clone", "-q", str(repo), str(tmp_path / "copy")], check=True, capture_output=True)
+
+    assert section(monkeypatch, repo, tmp_path / "copy").startswith("## Commits (1)\n")
+
+
+def from_disk(monkeypatch, folder):
+    """Stand a folder of repositories in for https://github.com/, so fetching needs no network."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{folder}/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://github.com/")
+
+
+def test_a_repository_on_github_is_fetched_and_each_commit_is_linked(monkeypatch, tmp_path):
+    (tmp_path / "hub" / "me").mkdir(parents=True)
+    source = make_repo(tmp_path / "hub" / "me" / "thing.git", ("from the organisation", {}))
+    monkeypatch.setenv(ENV_HISTORY_DIR, str(tmp_path / "history"))
+    from_disk(monkeypatch, tmp_path / "hub")
+    folders, stale = readable([Path("github:me/thing")])
+    monkeypatch.delenv("GIT_CONFIG_COUNT")  # read back as it is on a real machine, where the address is GitHub's
+
+    assert stale == [] and folders == [tmp_path / "history" / "me__thing"] and source.exists()
+    text = section(monkeypatch, "github:me/thing")
+    assert "from the organisation (thing) ([source](https://github.com/me/thing/commit/" in text
+
+
+def test_a_repository_that_cannot_be_fetched_is_named_and_the_rest_are_still_listed(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path / "r", ("first", {}))
+    monkeypatch.setenv(ENV_HISTORY_DIR, str(tmp_path / "history"))
+    from_disk(monkeypatch, tmp_path / "no-such-hub")
+
+    text = section(monkeypatch, repo, "github:me/gone")
+
+    assert "first" in text and "- Not brought up to date from GitHub: me/gone." in text
+
+
+def test_an_entry_that_is_not_an_owner_and_a_name_is_not_fetched(monkeypatch, tmp_path):
+    monkeypatch.setenv(ENV_HISTORY_DIR, str(tmp_path / "history"))
+
+    assert readable([Path("github:me/thing/../../x")]) == ([], ["me/thing/../../x"])
+    assert not (tmp_path / "history").exists()
