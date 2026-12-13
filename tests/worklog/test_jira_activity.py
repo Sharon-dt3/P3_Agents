@@ -89,7 +89,7 @@ class FakeJira:
             wanted = set(re.search(r"project in \(([^)]*)\)", jql).group(1).replace(" ", "").split(","))
             with_history = params.get("expand") == "changelog"
             rows = [i for i in self.issues if i["project"] in wanted]
-            if with_history:
+            if with_history and "updated >=" in jql:  # the activity search asks only for issues that changed
                 rows = [i for i in rows if i["histories"] or i["comments"]]
             start = int(params.get("nextPageToken", 0))
             chunk = rows[start : start + self.page]

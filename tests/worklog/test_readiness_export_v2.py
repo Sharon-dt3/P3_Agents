@@ -9,7 +9,15 @@ from pathlib import Path
 
 import httpx
 
-from tests.worklog.test_jira_activity import BASE, NOW, SETTINGS, FakeJira, issue, stamp
+from tests.worklog.test_jira_activity import (
+    BASE,
+    NOW,
+    SETTINGS,
+    FakeJira,
+    change,
+    issue,
+    stamp,
+)
 from worklog.http import HttpClient
 from worklog.readiness_export import JiraReadinessReader, write_readiness_database
 
@@ -168,3 +176,46 @@ def test_every_request_is_a_read() -> None:
     read(fake)
 
     assert {r.method for r in fake.requests if "worklog/list" not in r.url.path} == {"GET"}
+
+
+def moved(day: int, field: str = "status") -> dict:
+    return change(stamp(day), "Ann Lee", (field, "To Do", "In Progress"))
+
+
+def test_an_issue_has_been_in_its_status_since_the_latest_status_change_else_since_it_was_created() -> None:
+    issues = [
+        issue("RSA-1", created=stamp(5), histories=[moved(8), moved(12), moved(15, "assignee")]),
+        issue("RSA-2", created=stamp(6)),
+    ]
+
+    by_key = {i.item_id: i.state_since for i in read(RichJira(issues, projects={"RSA": "Rural Support"})).items}
+
+    assert by_key == {"RSA-1": date(2026, 10, 12), "RSA-2": date(2026, 10, 6)}
+
+
+def test_a_history_longer_than_a_search_carries_is_read_in_full() -> None:
+    class Truncating(RichJira):
+        def _raw(self, i, with_history):
+            raw = super()._raw(i, with_history)
+            raw["changelog"] = {"histories": [], "total": 1}
+            return raw
+
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/changelog"):
+                self.requests.append(request)
+                return httpx.Response(200, json={"values": [moved(14)], "isLast": True})
+            return super().__call__(request)
+
+    [one] = read(Truncating([issue("RSA-1", created=stamp(5))], projects={"RSA": "Rural Support"})).items
+
+    assert one.state_since == date(2026, 10, 14)
+
+
+def test_each_sprint_with_both_dates_is_written_with_them_and_its_state(tmp_path: Path) -> None:
+    sprints = {1: [{"name": "Sprint 2", "state": "active", "startDate": stamp(19), "endDate": stamp(30)}, {"name": "Unplanned", "state": "future"}], 2: "kanban"}
+    out = tmp_path / "readiness.db"
+
+    write_readiness_database(out, read(jira(sprints=sprints)))
+
+    with sqlite3.connect(out) as db:
+        assert db.execute("SELECT project, name, state, start_on, end_on FROM readiness_sprints").fetchall() == [("Rural Support", "Sprint 2", "active", "2026-10-19", "2026-10-30")]
