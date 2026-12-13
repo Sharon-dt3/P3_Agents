@@ -67,6 +67,7 @@ from p1.grounding.kernel import (
 from p1.llm.structured import generate_structured
 from p1.participation.ledger import ParticipationRecord, build_ledger
 from p1.prompts import Prompt, PromptRegistry
+from p1.reporting.commit_section import commit_section
 from p1.reporting.blocker_followup import FollowUp, find_blocker_followups
 from p1.reporting.facts import (
     SECTION_ORDER,
@@ -208,6 +209,7 @@ def _render_digest_markdown(
     blocker_follow_ups: dict[int, FollowUp] | None = None,
     author_by_id: dict[str, str] | None = None,
     question_answers: dict[str, Answer] | None = None,
+    commit_lines: list[str] | None = None,
 ) -> str:
     # Bold, not "# ": Teams renders "##" headings but shows a lone "#" literally.
     parts = [f"**{display_name} — Daily Summary ({day.isoformat()})**", ""]
@@ -265,6 +267,7 @@ def _render_digest_markdown(
                     parts.append(f"- {who(fact.message_id, fact.author_id)}{question} ([source]({fact.permalink})){note}")
             parts.append("")
 
+    parts.extend(commit_lines or [])  # read from git in code (see commit_section); empty unless repositories are set
     parts.extend(render_participation_section(participation, db_path=db_path, roster_size=roster_size))
 
     return "\n".join(parts)
@@ -325,6 +328,7 @@ def generate_daily_summary(
         config.display_name, day, section_lines, permalink_by_id, participation, answered_questions,
         db_path=db_path, roster_size=len(config.roster), blocker_follow_ups=blocker_follow_ups,
         author_by_id=author_by_id, question_answers=question_answers,
+        commit_lines=commit_section(config.display_name, channel_id, day, config.timezone),
     )
 
     return DailySummaryResult(
