@@ -82,13 +82,20 @@ load-bearing on its own:
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from p1.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
-from p1.approval.write_guard import HELD_BY_KILL_SWITCH, KillSwitchPressedError, WriteRefusedError, guarded_send
+from p1.approval.write_guard import (
+    HELD_BY_KILL_SWITCH,
+    KillSwitchPressedError,
+    WriteRefusedError,
+    guarded_send,
+)
 from p1.config.calendar import is_working_day
 from p1.config.schema import ChannelConfig
 from p1.participation.ledger import (
@@ -107,6 +114,23 @@ from p1.storage.nudges_repo import NudgeStore
 # write_log/proposals row auto-approved by this job never claims a
 # human decided it.
 AUTO_APPROVE_APPROVER_ID = "system:auto_approve_after_first_escalation"
+
+# Switched on, a person's FIRST escalation ever is approved by the job too, so no escalation waits for a human. Off by default: the
+# first one then stays pending for a person, as before. The approver id says which rule decided, so the audit never claims a person did.
+AUTO_APPROVE_FIRST_ENV = "P1_AUTO_APPROVE_FIRST_ESCALATION"
+AUTO_APPROVE_FIRST_APPROVER_ID = "system:auto_approve_first_escalation"
+_TRUE, _FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off", ""}
+
+
+def auto_approve_first_from_environment(env: Mapping[str, str] | None = None) -> bool:
+    """False unless the setting is on. A set-but-unreadable value is an error, never a quiet default either way."""
+    env = os.environ if env is None else env
+    raw = (env.get(AUTO_APPROVE_FIRST_ENV) or "").strip().lower()
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    raise ValueError(f"{AUTO_APPROVE_FIRST_ENV} must be 1 or 0, not {raw!r}")
 
 # A safety bound on how far back _streak_dates_ending_at() will ever
 # walk, in calendar days (so it also covers the weekends/non-working
@@ -250,6 +274,7 @@ def run_escalation_job(
     escalation_store: EscalationStore | None = None,
     nudge_store: NudgeStore | None = None,
     ledger_records: list[ParticipationRecord] | None = None,
+    auto_approve_first: bool | None = None,
 ) -> list[EscalationResult]:
     """Idempotent and streak-aware: safe to call any number of times for
     the same channel_id/day, and safe to call every working day of a
@@ -265,7 +290,12 @@ def run_escalation_job(
     holds even when the ledger itself cannot be trusted. Any day this
     function needs to walk back BEYOND `day` is still computed for real
     via build_ledger().
+
+    `auto_approve_first`: when True a person's first escalation is approved by this job as well, so nothing waits for a human. None reads
+    P1_AUTO_APPROVE_FIRST_ESCALATION (off when it is not set).
     """
+    if auto_approve_first is None:
+        auto_approve_first = auto_approve_first_from_environment()
     proposal_store = proposal_store or ProposalStore(db_path)
     escalation_store = escalation_store or EscalationStore(db_path)
     nudge_store = nudge_store or NudgeStore(db_path)
@@ -302,7 +332,7 @@ def run_escalation_job(
         result = _evaluate_member(
             channel_id, record.member_id, resolved_day, config, publisher, date_str,
             proposal_store=proposal_store, escalation_store=escalation_store, nudge_store=nudge_store,
-            db_path=db_path, ledger_cache=ledger_cache,
+            db_path=db_path, ledger_cache=ledger_cache, auto_approve_first=auto_approve_first,
         )
         results.append(result)
 
@@ -322,6 +352,7 @@ def _evaluate_member(
     nudge_store: NudgeStore,
     db_path: str | Path,
     ledger_cache: dict[date_type, list[ParticipationRecord]],
+    auto_approve_first: bool = False,
 ) -> EscalationResult:
     streak_dates = _streak_dates_ending_at(
         channel_id, member_id, day, config, db_path=db_path, ledger_cache=ledger_cache,
@@ -375,6 +406,8 @@ def _evaluate_member(
         )
         if not is_first_escalation_ever:
             proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+        elif auto_approve_first:
+            proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_FIRST_APPROVER_ID)
         # If this IS this person's first escalation ever, proposal is
         # left PENDING -- guarded_send() below refuses it (and logs
         # that refusal) exactly like run_nudge_job's own first-nudge

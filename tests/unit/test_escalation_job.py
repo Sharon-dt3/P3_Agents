@@ -35,6 +35,8 @@ from p1.config.schema import ChannelConfig
 from p1.escalations.escalation_job import (
     ALREADY_SENT,
     AUTO_APPROVE_APPROVER_ID,
+    AUTO_APPROVE_FIRST_APPROVER_ID,
+    AUTO_APPROVE_FIRST_ENV,
     AWAITING_APPROVAL,
     AWAITING_NUDGE,
     BELOW_THRESHOLD,
@@ -42,6 +44,7 @@ from p1.escalations.escalation_job import (
     REJECTED_STATUS,
     SENT,
     SKIPPED_NON_WORKING_DAY,
+    auto_approve_first_from_environment,
     run_escalation_job,
 )
 from p1.participation.ledger import NO_MESSAGE, POSTED_NO_UPDATE, ParticipationRecord
@@ -294,6 +297,102 @@ def test_first_escalation_ever_creates_a_pending_proposal_and_does_not_send(db_p
     assert proposal.payload["streak_start_date"] == MON.isoformat()
     assert proposal.payload["streak_end_date"] == WED.isoformat()
     assert [d["date"] for d in proposal.payload["days"]] == [MON.isoformat(), TUE.isoformat(), WED.isoformat()]
+
+
+@pytest.fixture(autouse=True)
+def _first_escalation_setting_unset(monkeypatch):
+    """The suite never inherits the live setting: each test that wants it passes it or sets it."""
+    monkeypatch.delenv(AUTO_APPROVE_FIRST_ENV, raising=False)
+
+
+def _a_person_with_a_first_escalation_due(db_path):
+    config = _config()
+    _seed_previously_nudged(db_path, "esc-channel", "dave")
+    _seed_anchor(db_path, "dave")
+    for day in (MON, TUE, WED):
+        _seed_contributes(db_path, "alice", day, "m")
+    return config
+
+
+def test_with_the_setting_on_a_first_escalation_is_approved_by_the_job_and_sent_with_no_person(db_path):
+    config = _a_person_with_a_first_escalation_due(db_path)
+    publisher = _RecordingPublisher()
+
+    results = run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path, auto_approve_first=True)
+
+    assert _result_for(results, "dave").status == SENT
+    assert len(publisher.calls) == 1
+    proposal = ProposalStore(db_path).get_by_idempotency_key(f"esc-channel:dave:{MON.isoformat()}")
+    assert proposal is not None and proposal.status == APPLIED
+    assert proposal.approver_id == AUTO_APPROVE_FIRST_APPROVER_ID  # the audit says a rule decided, never a person
+    assert EscalationStore(db_path).has_ever_been_escalated("esc-channel", "dave") is True
+
+
+def test_with_the_setting_on_the_same_streak_is_still_escalated_only_once(db_path):
+    config = _a_person_with_a_first_escalation_due(db_path)
+    publisher = _RecordingPublisher()
+
+    for _ in range(3):
+        run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path, auto_approve_first=True)
+
+    assert len(publisher.calls) == 1
+
+
+def test_with_the_setting_on_nudge_first_and_the_threshold_still_gate_the_escalation(db_path):
+    config = _config()  # dave was never nudged
+    _seed_anchor(db_path, "dave")
+    for day in (MON, TUE, WED):
+        _seed_contributes(db_path, "alice", day, "m")
+    publisher = _RecordingPublisher()
+
+    results = run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path, auto_approve_first=True)
+
+    assert _result_for(results, "dave").status == AWAITING_NUDGE
+    assert publisher.calls == []
+
+
+def test_unset_leaves_the_first_escalation_for_a_person(db_path):
+    config = _a_person_with_a_first_escalation_due(db_path)
+    publisher = _RecordingPublisher()
+
+    results = run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path)
+
+    assert _result_for(results, "dave").status == AWAITING_APPROVAL
+    assert publisher.calls == []
+
+
+def test_the_environment_setting_turns_it_on(db_path, monkeypatch):
+    config = _a_person_with_a_first_escalation_due(db_path)
+    publisher = _RecordingPublisher()
+    monkeypatch.setenv(AUTO_APPROVE_FIRST_ENV, "1")
+
+    results = run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path)
+
+    assert _result_for(results, "dave").status == SENT
+
+
+def test_turning_it_on_does_not_decide_an_escalation_already_waiting_for_a_person(db_path):
+    """Asked once, at creation: a proposal made while the setting was off stays for a person."""
+    config = _a_person_with_a_first_escalation_due(db_path)
+    publisher = _RecordingPublisher()
+    run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path, auto_approve_first=False)
+
+    results = run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path, auto_approve_first=True)
+
+    assert _result_for(results, "dave").status == AWAITING_APPROVAL
+    assert publisher.calls == []
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), ("", False), ("0", False), ("off", False), ("1", True), ("True", True), (" yes ", True)])
+def test_the_setting_is_read_strictly(raw, expected):
+    env = {} if raw is None else {AUTO_APPROVE_FIRST_ENV: raw}
+
+    assert auto_approve_first_from_environment(env) is expected
+
+
+def test_an_unreadable_setting_is_an_error_not_a_quiet_default():
+    with pytest.raises(ValueError, match=AUTO_APPROVE_FIRST_ENV):
+        auto_approve_first_from_environment({AUTO_APPROVE_FIRST_ENV: "maybe"})
 
 
 def test_reruns_before_approval_never_duplicate_the_proposal_or_send(db_path):
