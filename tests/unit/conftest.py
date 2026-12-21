@@ -16,6 +16,9 @@ _OPT_IN_SETTINGS = (
     "P1_PEER_NUDGE_LEDGERS",
     "P1_WRITE_OUTCOME_RECORDS",
     "P1_OUTCOMES_DIR",
+    "P1_AUTO_APPROVE_FIRST_ESCALATION",  # a first escalation is approved by the job: tests that expect it pending would find it applied
+    "P1_BLOCKER_AGENT",  # the observe-only blocker agent spends model calls: off in tests unless a test turns it on
+    "P1_BLOCKER_AGENT_CALLS_A_DAY",
     "DEB_KILL_SWITCH_FILE",  # DEB's kill switch (PL-04): a test run from a shell DEB started must not find the live flag
 )
 
