@@ -1,14 +1,13 @@
 # Azure DevOps proof of concept: the Field Service Portal activity report (dummy data, client demonstration).
 # Reads Azure DevOps with AZURE_DEVOPS_PAT (read-only) and is posted to Teams only after a person approves it.
 project_id: azure-devops-activity
-display_name: Azure DevOps activity (Field Service Portal demo)
+display_name: Azure DevOps activity
 report: azure_devops_activity
 timezone: Asia/Colombo
 working_days: [Mon, Tue, Wed, Thu, Fri]
 
 azure_devops:
   organization_url: https://dev.azure.com/work-summarisation-agent
-  projects: [Field Service Portal]
   max_hours_per_edit: 16
 
 schedule:

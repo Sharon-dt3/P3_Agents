@@ -4,9 +4,11 @@ It tells a team what happened in Azure DevOps: a report each working day, and on
 
 ## What it reads
 
-The organisation and projects named in `config/projects/azure-devops-activity.yaml`, with a read-only token from this folder's `.env`. Today that is the
-**Field Service Portal** proof-of-concept project. Its data is made up: a separate loader (`scripts/azure_devops_load_daily.sh`) writes the day's entries at
-17:05 Colombo on working days, so they are there before the report.
+The organisation named in `config/projects/azure-devops-activity.yaml`, with a read-only token from this folder's `.env`. With no `projects:` list in that
+file it reads every project the token can see, as the Jira summary does, so a new project is included from the next run after the agent restarts. To limit
+it to some projects, list them under `azure_devops: projects:`. Today that is the **Field Service Portal** project, where the team records real work: the
+hours are the Completed Work people enter on their tasks each day. (`scripts/azure_devops_load_daily.sh` is an older loader that wrote practice entries
+before the team worked there; it is not needed now.)
 
 ## When it runs
 
