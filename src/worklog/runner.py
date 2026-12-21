@@ -29,7 +29,7 @@ import threading
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -47,6 +47,8 @@ from worklog.config import (
 )
 from worklog.job import JobResult, Publisher
 from worklog.readiness_export import EXPORT_TIME, ReadinessExporter
+from worklog.reminder_agent.job import add_reminder_jobs
+from worklog.runner_calendar import clock, fire_days
 from worklog.sources.base import WorkRecordSource
 
 logger = logging.getLogger(__name__)
@@ -68,15 +70,7 @@ def job_id(project_id: str, kind: str) -> str:
     return f"worklog_{kind}:{project_id}"
 
 
-def _fire_days(config: ProjectConfig) -> list[str]:
-    """The days the daily job fires: each working day, or the day after each one when reports are made the next day."""
-    shift = config.day_offset
-    return [WEEKDAY_NAMES[(WEEKDAY_NAMES.index(d) + shift) % 7] for d in config.working_days]
-
-
-def _clock(text: str) -> time:
-    hour, minute = (int(part) for part in text.split(":"))
-    return time(hour, minute)
+_fire_days, _clock = fire_days, clock
 
 
 class RunLedger:
@@ -377,6 +371,7 @@ class Worker:
             )
         if readiness is not None:
             self.add_readiness_export(scheduler, readiness)
+        add_reminder_jobs(scheduler, self.runtimes, db_path=self._db_path, now_fn=self._now)  # observe-only, and only when WORKLOG_REMINDER_AGENT=1
         return scheduler
 
     def add_readiness_export(self, scheduler: BackgroundScheduler, exporter: ReadinessExporter) -> None:

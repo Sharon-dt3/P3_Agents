@@ -38,5 +38,6 @@ def test_run_migrations_is_idempotent(tmp_path):
         "0005_escalations.sql",
         "0006_messages_fts_sync.sql",
         "0007_classification_points.sql",
+        "0010_reminder_judgements.sql",
     ]
     assert second_run == []
