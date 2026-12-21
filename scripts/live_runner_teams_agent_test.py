@@ -597,13 +597,18 @@ def main(argv: list[str] | None = None) -> int:
         misfire_grace_time=6 * 3600,
     )
 
-    # The observe-only blocker agent (step 6 of the plan to make the fleet agentic): it judges open blockers and writes
-    # down what it WOULD do. It is given no publisher, so it cannot post. Off unless P1_BLOCKER_AGENT=1.
+    # The blocker agent (steps 6 and 8 of the plan to make the fleet agentic): it judges open blockers and writes down what it
+    # would do. Given the publisher and the channel config it can also send its own nudges and escalations, with no one
+    # approving them, but only when P1_BLOCKER_AGENT_SENDS=1 (off unless set) and within p1.blocker_agent.sender's limits.
     scheduler.add_job(
         run_blocker_agent_tick,
         trigger=IntervalTrigger(minutes=BLOCKER_AGENT_MINUTES),
         id=f"blocker_agent:{CHANNEL_ID}",
-        kwargs={"channel_id": CHANNEL_ID, "gateway": gateway, "db_path": LIVE_DB_PATH, "log": _log},
+        kwargs={
+            "channel_id": CHANNEL_ID, "gateway": gateway, "db_path": LIVE_DB_PATH, "log": _log,
+            "publisher": publisher,
+            "live_config": lambda: ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=LIVE_DB_PATH),
+        },
         next_run_time=datetime.now() + timedelta(minutes=3),  # noqa: DTZ005
         max_instances=1,
         coalesce=True,

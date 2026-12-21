@@ -105,7 +105,7 @@ def test_an_open_blocker_with_checked_evidence_is_kept_as_a_nudge(db):
     row = rows(db)[0]
     assert (row["action"], row["who_member_id"], row["urgency"], row["note"]) == ("nudge", "ben", "normal", "")
     assert json.loads(row["evidence"]) == [{"message_id": "b1", "quote": "migration is still failing"}]
-    assert (row["prompt_tokens"], row["completion_tokens"], row["prompt_version"]) == (100, 20, "v1")
+    assert (row["prompt_tokens"], row["completion_tokens"], row["prompt_version"]) == (100, 20, "v2")
 
 
 def test_the_model_is_shown_ids_and_the_words_but_no_names(db):
@@ -305,12 +305,14 @@ def test_an_answer_that_is_not_valid_is_retried_by_the_structured_layer_and_then
     assert done == [] and rows(db) == []
 
 
-def test_the_agent_cannot_post_because_nothing_in_it_imports_a_publisher():
+def test_only_the_sender_can_reach_a_person_and_it_is_handed_the_publisher_not_importing_one():
     package = Path(agent.__file__).parent
     for source in package.glob("*.py"):
         for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             assert not any("publish" in name or "teams" in name for name in names), (source.name, names)
+            if source.name != "sender.py":
+                assert not any("write_guard" in name or "approval" in name for name in names), (source.name, names)
 
 
 def test_the_store_counts_looks_since_a_moment(db):

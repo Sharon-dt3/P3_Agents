@@ -53,6 +53,51 @@ class JudgementStore:
         finally:
             conn.close()
 
+    def mark_sent(self, channel_id: str, message_id: str, *, sent_at: datetime, sent_to: str, proposal_id: str) -> None:
+        """Say on the newest look at this blocker that the agent acted on it, and how."""
+        conn = get_connection(self._db_path)
+        try:
+            conn.execute(
+                "UPDATE blocker_judgements SET sent_at = ?, sent_to = ?, proposal_id = ? WHERE id = ("
+                "SELECT MAX(id) FROM blocker_judgements WHERE channel_id = ? AND message_id = ?)",
+                (sent_at.isoformat(), sent_to, proposal_id, channel_id, message_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def sent_on(self, channel_id: str, day_start: datetime) -> int:
+        """How many messages the agent has sent in this channel since `day_start`."""
+        conn = get_connection(self._db_path)
+        try:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM blocker_judgements WHERE channel_id = ? AND sent_at >= ?",
+                (channel_id, day_start.isoformat()),
+            ).fetchone()[0])
+        finally:
+            conn.close()
+
+    def person_sent_on(self, sent_to: str, day_start: datetime) -> int:
+        """How many messages the agent has sent to one person, in any channel, since `day_start`."""
+        conn = get_connection(self._db_path)
+        try:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM blocker_judgements WHERE sent_to = ? AND sent_at >= ?", (sent_to, day_start.isoformat()),
+            ).fetchone()[0])
+        finally:
+            conn.close()
+
+    def sent_for(self, channel_id: str, message_id: str, action: str) -> bool:
+        """Whether this kind of message was already sent about this blocker."""
+        conn = get_connection(self._db_path)
+        try:
+            return conn.execute(
+                "SELECT 1 FROM blocker_judgements WHERE channel_id = ? AND message_id = ? AND action = ? AND sent_at IS NOT NULL LIMIT 1",
+                (channel_id, message_id, action),
+            ).fetchone() is not None
+        finally:
+            conn.close()
+
     def last_look(self, channel_id: str, message_id: str) -> LastLook | None:
         conn = get_connection(self._db_path)
         try:

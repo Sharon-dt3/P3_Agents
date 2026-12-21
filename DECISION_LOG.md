@@ -6464,3 +6464,15 @@ The nudge and escalation jobs are fixed rules. Step 6 adds the first agent that 
 DEB reads the table read-only, asks `deb autonomy` about each would-be nudge or escalation under its own action types (`p1.blocker-agent-nudge`, `p1.blocker-agent-escalation`) and counts how often the agent and the rules agree (DEB step 253).
 
 **Takes effect** when both runners are restarted (the migration runs then). Tests: `tests/unit/test_blocker_agent.py`; the unit conftest now also pins `P1_AUTO_APPROVE_FIRST_ESCALATION` and the new settings off, because the live `.env` had been making four escalation tests and the walkthrough fail.
+
+## 2026-12-21 (later): the blocker agent can send its own nudges and escalations, with no one approving them
+
+Decided by the operator: the agent is to send by itself, not to be shown for approval. Built as `p1.blocker_agent.sender`, behind `P1_BLOCKER_AGENT_SENDS=1` (off unless set, and only with the agent itself on), so going live is one explicit step.
+
+**Same door as every other message.** A proposal of type `blocker_nudge` or `blocker_escalation` is created and approved by `system:blocker_agent` (the audit trail never claims a person approved it), then sent through `guarded_send`, which refuses while DEB's kill switch is pressed and writes the write log. Nothing is left pending and nothing appears in the Approvals tab. The send is recorded on the look that led to it (migration 0009: `sent_at`, `sent_to`, `proposal_id`).
+
+**Limits the model cannot change.** On top of the checks in code (evidence that checks out, a person from the channel, sure enough, old enough): the channel's own nudge switch must be on; only on a working day, 09:00 to 17:00 in the channel's time zone; once per blocker and kind; a nudge never goes to the person who raised the blocker; an escalation goes to the channel owner; one message a day to any person; `P1_BLOCKER_AGENT_SENDS_A_DAY` (5) a day in the channel. A message names the message ids it rests on and says it is automatic. The model is told when what it writes will be sent (prompt v2), and to choose "wait" when unsure.
+
+**Not covered.** These messages are not in the `nudges` table, so the opt-in shared nudge cap does not count them (the one-a-day-per-person limit above is the agent's own). DEB's autonomy level for these actions is still `observe` and does not gate the send: the gate is this setting and DEB's kill switch.
+
+**Takes effect** when both runners are restarted with the setting on. Tests: `tests/unit/test_blocker_sender.py` (17).

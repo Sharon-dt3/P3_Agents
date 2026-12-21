@@ -1,0 +1,274 @@
+"""The blocker agent sending its own nudges and escalations, with no one approving them, inside its own limits."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from spine.approval.kill_switch import KILL_SWITCH_VARIABLE
+
+from p1.approval.proposals import ProposalStore
+from p1.blocker_agent import agent
+from p1.blocker_agent.job import run_blocker_agent_tick
+from p1.blocker_agent.sender import APPROVER, send_if_allowed
+from p1.blocker_agent.store import JudgementStore
+from p1.config.schema import ChannelConfig
+from p1.storage.db import get_connection
+from tests.unit.test_blocker_agent import BLOCKER_TEXT, CHANNEL, NOW, Gateway, answer, db, rows, said  # noqa: F401
+
+SENDING = {"P1_BLOCKER_AGENT": "1", "P1_BLOCKER_AGENT_SENDS": "1"}
+
+
+class Publisher:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    def post_direct_message(self, member_id: str, content: str) -> dict:
+        self.sent.append((member_id, content))
+        return {"ok": True}
+
+
+def config(db=None, **changes):
+    """The channel as DEB's settings would give it: nudges on, a working week in UTC, and an owner."""
+    fields = {
+        "channel_id": CHANNEL, "display_name": "C", "roster": ["amy", "ben"], "update_window_start": "09:00",
+        "update_window_end": "17:00", "timezone": "UTC", "working_days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+        "daily_digest_time": "17:30", "weekly_digest_day": "Fri", "weekly_digest_time": "18:00", "channel_owner_id": "lead",
+        "nudge_enabled": True,
+    }
+    return ChannelConfig.model_validate({**fields, **changes})
+
+
+def judge(db, gateway, env=SENDING, now=NOW):
+    return agent.run_blocker_agent(CHANNEL, gateway=gateway, db_path=db, now=now, env=env)
+
+
+def act(db, judgement, publisher, now=NOW, env=SENDING, **changes):
+    return send_if_allowed(judgement, publisher=publisher, config=config(db, **changes), db_path=db, now=now, env=env)
+
+
+def one_blocker(db):
+    said(db, "b1", "amy", 5, BLOCKER_TEXT, "blocker")
+
+
+def test_a_nudge_is_sent_to_the_person_by_the_agent_with_no_one_approving_it(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher)
+
+    assert outcome.sent
+    ((to, content),) = publisher.sent
+    assert to == "ben"
+    assert "Display Name Of ben" in content and "{person}" not in content
+    assert "message(s) b1" in content
+    row = rows(db)[0]
+    assert (row["sent_to"], bool(row["sent_at"])) == ("ben", True)
+    proposal = ProposalStore(db).get(row["proposal_id"])
+    assert (proposal.status, proposal.type) == ("applied", "blocker_nudge")
+    assert APPROVER in json.dumps(_audit(db))
+
+
+def _audit(db):
+    conn = get_connection(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM proposals")]
+    finally:
+        conn.close()
+
+
+def test_nothing_is_sent_while_the_sending_switch_is_off(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()), env={"P1_BLOCKER_AGENT": "1"})
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, env={"P1_BLOCKER_AGENT": "1"})
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert _audit(db) == []
+
+
+def test_the_switch_does_nothing_unless_the_agent_itself_is_on(db):
+    assert not agent.sends_enabled({"P1_BLOCKER_AGENT_SENDS": "1"})
+    assert agent.sends_enabled(SENDING)
+
+
+def test_an_escalation_goes_to_the_channel_owner_whoever_the_model_named(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer(action="escalate", who="ben", urgency="high")), now=NOW + timedelta(hours=4))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, now=NOW + timedelta(hours=4))
+
+    assert outcome.sent
+    assert publisher.sent[0][0] == "lead"
+    assert ProposalStore(db).get(rows(db)[0]["proposal_id"]).type == "blocker_escalation"
+
+
+def test_it_is_sent_once_for_each_blocker_and_kind(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+    act(db, judgement, publisher)
+
+    again = act(db, judgement, publisher, now=NOW + timedelta(hours=1))
+
+    assert not again.sent
+    assert len(publisher.sent) == 1
+
+
+def test_a_nudge_never_goes_to_the_person_who_raised_the_blocker(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer(who="amy")))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher)
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert "raised the blocker" in outcome.reason
+
+
+@pytest.mark.parametrize(
+    ("when", "changes", "reason"),
+    [
+        (datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc), {}, "working hours"),
+        (datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc), {}, "working hours"),
+        (NOW, {"nudge_enabled": False}, "switched off"),
+        (NOW, {"non_working_dates": [datetime(2026, 12, 21).date()]}, "working hours"),
+    ],
+)
+def test_it_does_not_send_at_night_on_a_day_off_or_when_the_channel_has_nudges_off(db, when, changes, reason):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, now=when, **changes)
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert reason in outcome.reason
+
+
+def test_a_day_has_a_limit_and_a_person_gets_one_message_a_day(db):
+    for n in range(3):
+        said(db, f"b{n}", "amy", 5 + n, BLOCKER_TEXT + f" {n}", "blocker")
+    answers = [answer(evidence=[{"message_id": f"b{n}", "quote": "migration is still failing"}]) for n in range(3)]
+    judgements = judge(db, Gateway(*[a for a in answers]))
+    publisher = Publisher()
+    env = {**SENDING, "P1_BLOCKER_AGENT_SENDS_A_DAY": "5"}
+
+    outcomes = [act(db, j, publisher, env=env) for j in judgements]
+
+    assert [o.sent for o in outcomes] == [True, False, False]
+    assert "already messaged today" in outcomes[1].reason
+
+    capped = {**SENDING, "P1_BLOCKER_AGENT_SENDS_A_DAY": "0"}
+    assert "limit" in act(db, judgements[1], publisher, env=capped).reason
+
+
+def test_the_kill_switch_holds_it_and_the_next_look_sends_once_released(db, tmp_path, monkeypatch):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+    flag = tmp_path / "kill"
+    flag.write_text("x")
+    monkeypatch.setenv(KILL_SWITCH_VARIABLE, str(flag))
+
+    held = act(db, judgement, publisher)
+
+    assert (held.sent, publisher.sent) == (False, [])
+    assert "kill switch" in held.reason
+    assert ProposalStore(db).get(_audit(db)[0]["id"]).status == "approved"
+
+    flag.unlink()
+    released = act(db, judgement, publisher, now=NOW + timedelta(hours=3))
+
+    assert released.sent
+    assert len(publisher.sent) == 1
+    assert len(_audit(db)) == 1
+
+
+def test_a_failed_send_never_raises_and_is_tried_again_by_the_next_look(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+
+    class Broken:
+        def post_direct_message(self, member_id, content):
+            raise OSError("down")
+
+    outcome = act(db, judgement, Broken())
+
+    assert not outcome.sent
+    assert JudgementStore(db).sent_on(CHANNEL, NOW - timedelta(days=1)) == 0
+    assert act(db, judgement, Publisher(), now=NOW + timedelta(hours=3)).sent
+
+
+def test_a_wait_or_an_answered_blocker_is_never_sent(db):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer(action="wait", who=None, wording="")))
+    publisher = Publisher()
+
+    assert not act(db, judgement, publisher).sent
+    assert publisher.sent == []
+
+
+def test_the_tick_sends_and_logs_counts_only(db, monkeypatch):
+    real_now = datetime.now(timezone.utc)
+    conn = get_connection(db)
+    try:
+        conn.execute(
+            "INSERT INTO messages (id, channel_id, author_id, posted_at, body_raw, body_normalized) VALUES ('b1', ?, 'amy', ?, ?, ?)",
+            (CHANNEL, (real_now - timedelta(hours=5)).isoformat(), BLOCKER_TEXT, BLOCKER_TEXT),
+        )
+        conn.execute("INSERT INTO classifications (message_id, label, method) VALUES ('b1', 'blocker', 'rule')")
+        conn.commit()
+    finally:
+        conn.close()
+    for name, value in SENDING.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr("p1.blocker_agent.sender.in_daytime", lambda *_: True)  # the test must not depend on the hour it runs
+    lines: list[str] = []
+    publisher = Publisher()
+
+    run_blocker_agent_tick(channel_id=CHANNEL, gateway=Gateway(answer()), db_path=db, log=lines.append, publisher=publisher, live_config=config)
+
+    assert [to for to, _ in publisher.sent] == ["ben"]
+    assert lines == ["[blocker-agent] looked at 1 blocker(s), sent 1: 1 nudge"]
+
+
+def test_the_tick_only_observes_without_the_sending_switch(db, monkeypatch):
+    monkeypatch.setenv("P1_BLOCKER_AGENT", "1")
+    monkeypatch.delenv("P1_BLOCKER_AGENT_SENDS", raising=False)
+    real_now = datetime.now(timezone.utc)
+    conn = get_connection(db)
+    try:
+        conn.execute(
+            "INSERT INTO messages (id, channel_id, author_id, posted_at, body_raw, body_normalized) VALUES ('b1', ?, 'amy', ?, ?, ?)",
+            (CHANNEL, (real_now - timedelta(hours=5)).isoformat(), BLOCKER_TEXT, BLOCKER_TEXT),
+        )
+        conn.execute("INSERT INTO classifications (message_id, label, method) VALUES ('b1', 'blocker', 'rule')")
+        conn.commit()
+    finally:
+        conn.close()
+    lines: list[str] = []
+    publisher = Publisher()
+
+    run_blocker_agent_tick(channel_id=CHANNEL, gateway=Gateway(answer()), db_path=db, log=lines.append, publisher=publisher, live_config=config)
+
+    assert publisher.sent == []
+    assert lines == ["[blocker-agent] looked at 1 blocker(s), observing only: 1 nudge"]
+
+
+def test_the_model_is_told_when_what_it_writes_will_be_sent_and_when_it_will_not(db):
+    one_blocker(db)
+    sending, observing = Gateway(answer()), Gateway(answer())
+
+    judge(db, sending)
+    judge(db, observing, env={"P1_BLOCKER_AGENT": "1"}, now=NOW + timedelta(hours=4))
+
+    assert "no one reads it first" in sending.prompts[0]
+    assert "nothing you write is sent" not in sending.prompts[0]
+    assert "nothing you write is sent" in observing.prompts[0]

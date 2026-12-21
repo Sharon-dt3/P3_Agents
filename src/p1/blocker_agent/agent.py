@@ -4,7 +4,7 @@ For each blocker raised in the last few days that is due a look, it builds the s
 question, checks the answer in code and writes down what it would do. A blocker is looked at again when something
 new was said after it, or after RELOOK_HOURS when it was still open (time passing can change the right action).
 It spends at most PER_RUN model calls in a pass and a day's cap in all (P1_BLOCKER_AGENT_CALLS_A_DAY). It never
-posts: this module takes no publisher and imports none.
+posts: this module takes no publisher and imports none. Acting on a judgement is `p1.blocker_agent.sender`'s job.
 """
 
 from __future__ import annotations
@@ -24,7 +24,11 @@ from p1.prompts import PromptRegistry
 logger = logging.getLogger(__name__)
 
 CAPABILITY = "chn24_blocker_agent"
+OBSERVING = "chn24_blocker_agent_observing"
+ACTING = "chn24_blocker_agent_acting"
+"""What the model is told its words will come to: two short prompts of their own, in prompts/."""
 ENV_SWITCH = "P1_BLOCKER_AGENT"
+ENV_SENDS = "P1_BLOCKER_AGENT_SENDS"
 ENV_DAILY_CAP = "P1_BLOCKER_AGENT_CALLS_A_DAY"
 DEFAULT_DAILY_CAP = 60
 PER_RUN = 6
@@ -36,6 +40,13 @@ GIVE_UP_AFTER_FAILURES = 2
 def enabled(env: Mapping[str, str] | None = None) -> bool:
     """On only when set to exactly 1: it spends model calls, so it is off until someone says so."""
     return (os.environ if env is None else env).get(ENV_SWITCH, "") == "1"
+
+
+def sends_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """On only when set to exactly 1, and only with the agent itself on: then its nudges and escalations are sent by the
+    agent, with no one approving them (p1.blocker_agent.sender). Off, it only writes down what it would do."""
+    source = os.environ if env is None else env
+    return source.get(ENV_SENDS, "") == "1" and enabled(source)
 
 
 def daily_cap(env: Mapping[str, str] | None = None) -> int:
@@ -88,17 +99,19 @@ def _line(said, now: datetime) -> str:
     return f'- {said.message_id} | {said.posted_at.isoformat()} | {said.author_id} | {hours}h ago | "{said.text}"'
 
 
-def _prompt(registry: PromptRegistry, situation: Situation, now: datetime):
+def _prompt(registry: PromptRegistry, situation: Situation, now: datetime, env: Mapping[str, str] | None = None):
     template = registry.get(CAPABILITY)
     later = "\n".join(_line(m, now) for m in situation.later) or "- (nothing has been said since)"
     return template, template.render(
-        now=now.isoformat(), people_block=_people_block(situation), history_block=_history_block(situation),
+        consequence=registry.get(ACTING if sends_enabled(env) else OBSERVING).render().strip(), now=now.isoformat(), people_block=_people_block(situation), history_block=_history_block(situation),
         blocker_block=_line(situation.blocker, now), later_block=later,
     )
 
 
-def _look(situation: Situation, gateway, registry: PromptRegistry, store: JudgementStore, now: datetime) -> Judgement:
-    template, prompt = _prompt(registry, situation, now)
+def _look(
+    situation: Situation, gateway, registry: PromptRegistry, store: JudgementStore, now: datetime, env: Mapping[str, str] | None = None,
+) -> Judgement:
+    template, prompt = _prompt(registry, situation, now, env)
     counting = _Counting(gateway)
     draft = generate_structured(counting, prompt, BlockerJudgementDraft, tool_name="blocker_judgement", max_tokens=ANSWER_TOKENS)
     judgement = check(draft, situation, now)
@@ -139,7 +152,7 @@ def run_blocker_agent(
             if len(done) >= allowed or failures >= GIVE_UP_AFTER_FAILURES:
                 break
             try:
-                done.append(_look(situation, gateway, registry, store, now))
+                done.append(_look(situation, gateway, registry, store, now, env))
             except Exception as exc:  # noqa: BLE001 - one blocker must not stop the others, or the scheduler
                 failures += 1
                 logger.warning("blocker agent could not judge one blocker in %s: %s: %s", channel_id, type(exc).__name__, exc)
