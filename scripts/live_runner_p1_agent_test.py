@@ -85,6 +85,8 @@ from p1.adapters.factory import get_teams_publisher
 from p1.adapters.graph_auth import GraphAuthError, GraphCacheBusy, get_access_token
 from p1.adapters.teams_reader import TeamsMessage
 from p1.adapters.teams_reader_graph import GraphTeamsReader
+from p1.blocker_agent.job import EVERY_MINUTES as BLOCKER_AGENT_MINUTES
+from p1.blocker_agent.job import run_blocker_agent_tick
 from p1.config.loader import ChannelConfigStore
 from p1.detection.pipeline import classify_and_persist
 from p1.escalations.escalation_job import run_escalation_job
@@ -593,6 +595,18 @@ def main(argv: list[str] | None = None) -> int:
         # Same reasoning as spine.scheduling.scheduler.build_scheduler's own
         # digest job -- see DECISION_LOG.md, 2026-09-23.
         misfire_grace_time=6 * 3600,
+    )
+
+    # The observe-only blocker agent (step 6 of the plan to make the fleet agentic): it judges open blockers and writes
+    # down what it WOULD do. It is given no publisher, so it cannot post. Off unless P1_BLOCKER_AGENT=1.
+    scheduler.add_job(
+        run_blocker_agent_tick,
+        trigger=IntervalTrigger(minutes=BLOCKER_AGENT_MINUTES),
+        id=f"blocker_agent:{CHANNEL_ID}",
+        kwargs={"channel_id": CHANNEL_ID, "gateway": gateway, "db_path": LIVE_DB_PATH, "log": _log},
+        next_run_time=datetime.now() + timedelta(minutes=3),  # noqa: DTZ005
+        max_instances=1,
+        coalesce=True,
     )
 
     # The nightly clean-up of message text older than the period a person set in DEB. With no period set it does

@@ -6448,3 +6448,19 @@ Both live runners now run the check as up to three attempts, two minutes apart (
 Not added: a five-minute catch-up like the digest's. The nudge is a reminder for the day's window; if all three attempts fail, a reminder at night would be unwelcome. It is recorded as failed and shows under "What failed" for 24 hours.
 
 **Takes effect** when both runners are restarted.
+
+## 2026-12-21 -- An observe-only agent follows up on blockers (step 6 of the plan to make the fleet agentic)
+
+The nudge and escalation jobs are fixed rules. Step 6 adds the first agent that judges: `p1.blocker_agent`. Every 30 minutes, in both live runners, for each blocker raised in the last three days that is due a look, it builds the situation (the blocker, what was said after it, the people in the channel as ids, how the channel has behaved in the last 14 days), asks the model one question and writes down what it WOULD do: status (open, answered, not a blocker), action (none, wait, nudge, escalate), to whom, how urgent, a draft with `{person}` where a name goes, and the messages and quotes it rests on.
+
+**It cannot post.** The job is given a model gateway and a database path and nothing else; no module of the package imports a publisher (a test reads the imports). It writes one table, `blocker_judgements` (migration 0008, additive), which nothing in P1 reads. The nudge and escalation jobs are unchanged.
+
+**Nothing is kept on the model's word.** A cited message must be one it was shown, a quote must be found in that message (12 characters or more), the person must be one of the channel's people, and a nudge or escalation with no evidence that checks out becomes "wait", with the reason in `note`. Floors hold whatever it says: no nudge before 2 hours, no escalation before 8, nothing under 0.5 confidence. An answer is kept as "answered" only with a checked quote from a later message. A draft over 600 characters is cut back to its last whole sentence.
+
+**Cost is capped.** At most 6 looks a pass and `P1_BLOCKER_AGENT_CALLS_A_DAY` (default 60) a day; a blocker is looked at again only when something new is said after it, or after 3 hours while still open. A look on real blockers cost about 2,200 tokens in and 370 out (about a cent). Off unless `P1_BLOCKER_AGENT=1`.
+
+**Data.** The model sees the same message text P1 already sends it to classify, with people as ids. A dry run on a copy of the live database (blockers of 15 Dec, as of 16 Dec) judged 3 blockers with the real model and no failure; the live database was not written.
+
+DEB reads the table read-only, asks `deb autonomy` about each would-be nudge or escalation under its own action types (`p1.blocker-agent-nudge`, `p1.blocker-agent-escalation`) and counts how often the agent and the rules agree (DEB step 253).
+
+**Takes effect** when both runners are restarted (the migration runs then). Tests: `tests/unit/test_blocker_agent.py`; the unit conftest now also pins `P1_AUTO_APPROVE_FIRST_ESCALATION` and the new settings off, because the live `.env` had been making four escalation tests and the walkthrough fail.
