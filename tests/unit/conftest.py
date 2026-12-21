@@ -21,6 +21,8 @@ _OPT_IN_SETTINGS = (
     "P1_BLOCKER_AGENT_CALLS_A_DAY",
     "P1_BLOCKER_AGENT_SENDS",  # the agent sends its own nudges and escalations: a test must never send because the live .env says so
     "P1_BLOCKER_AGENT_SENDS_A_DAY",
+    "DEB_COORDINATOR_COMMAND",  # DEB's traffic control: a test run from a shell DEB started must not ask the live one
+    "DEB_AGENT_NAME",
     "DEB_KILL_SWITCH_FILE",  # DEB's kill switch (PL-04): a test run from a shell DEB started must not find the live flag
 )
 

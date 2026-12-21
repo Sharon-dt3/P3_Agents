@@ -7,7 +7,9 @@ sure enough, old enough). On top of those it keeps its own limits, none of which
 - the channel's own nudge switch is on, and it is a working day and daytime in the channel's own time zone;
 - one nudge and one escalation for each blocker, ever, and no nudge after an escalation;
 - at most P1_BLOCKER_AGENT_SENDS_A_DAY messages a day in the channel (5 unless set), one a day to any one person;
-- a nudge never goes to the person who raised the blocker; an escalation goes to the channel owner.
+- a nudge never goes to the person who raised the blocker; an escalation goes to the channel owner;
+- when DEB started the agent, DEB's traffic control (p1.blocker_agent.coordinator) says yes: it limits messages to one person
+  and in all across every agent, and honours the kill switch and holds. If it cannot be asked, nothing is sent this time.
 
 The send goes through the same door as every other outbound message: a proposal (approved by "system:blocker_agent", so the
 audit trail never claims a person did) and guarded_send, which refuses while DEB's kill switch is pressed and writes the
@@ -27,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from p1.approval.proposals import APPROVED, PENDING, ProposalStore
 from p1.approval.write_guard import KillSwitchPressedError, WriteRefusedError, guarded_send
+from p1.blocker_agent import coordinator
 from p1.blocker_agent.agent import sends_enabled
 from p1.blocker_agent.judgement import Judgement
 from p1.blocker_agent.store import JudgementStore
@@ -128,13 +131,18 @@ def send_if_allowed(
         problem = _why_not(judgement, config, store, to, _author(db_path, judgement.message_id), now, env)
         if problem or to is None:
             return Outcome(False, problem or "no one to send to")
-        return _send(judgement, to, publisher, config, store, db_path, now)
+        return _send(judgement, to, publisher, config, store, db_path, now, env)
     except Exception as exc:  # noqa: BLE001 - a failed send must not cost the runner its tick; the next look tries again
         logger.warning("blocker agent could not send in %s: %s: %s", judgement.channel_id, type(exc).__name__, exc)
         return Outcome(False, f"could not send: {type(exc).__name__}")
 
 
-def _send(judgement: Judgement, to: str, publisher, config: ChannelConfig, store: JudgementStore, db_path, now: datetime) -> Outcome:
+def _send(
+    judgement: Judgement, to: str, publisher, config: ChannelConfig, store: JudgementStore, db_path, now: datetime, env=None,
+) -> Outcome:
+    permission = coordinator.ask(judgement.action, resolve_display_name(to, db_path=db_path), env)
+    if permission is not None and not permission.allowed:
+        return Outcome(False, f"the fleet coordinator: {permission.reason}"[:160])
     proposals = ProposalStore(db_path)
     content = _message(judgement, to, db_path)
     payload = {

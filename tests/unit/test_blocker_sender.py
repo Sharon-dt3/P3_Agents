@@ -272,3 +272,85 @@ def test_the_model_is_told_when_what_it_writes_will_be_sent_and_when_it_will_not
     assert "no one reads it first" in sending.prompts[0]
     assert "nothing you write is sent" not in sending.prompts[0]
     assert "nothing you write is sent" in observing.prompts[0]
+
+
+# --- DEB's traffic control ---------------------------------------------------------------------
+
+
+def coordinator_script(folder, body: str):
+    script = folder / "coordinate"
+    script.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def with_coordinator(script) -> dict[str, str]:
+    return {**SENDING, "DEB_COORDINATOR_COMMAND": str(script), "DEB_AGENT_NAME": "p1-agent-test"}
+
+
+def test_deb_is_asked_first_and_told_who_what_and_for_which_agent(db, tmp_path):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    seen = tmp_path / "seen.txt"
+    script = coordinator_script(tmp_path, f'echo "$@" > {seen}\necho \'{{"allowed": true, "reason": "Allowed.", "decision": 7}}\'')
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, env=with_coordinator(script))
+
+    assert outcome.sent
+    asked = seen.read_text().split()
+    assert asked[:7] == ["ask", "--agent", "p1-agent-test", "--action", "p1.blocker-agent-nudge", "--person", "Display"]
+    assert "Display Name Of ben" in seen.read_text()
+
+
+def test_when_deb_says_no_nothing_is_sent_and_no_proposal_is_left(db, tmp_path):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    script = coordinator_script(tmp_path, 'echo \'{"allowed": false, "reason": "This person has had 2 message(s) today.", "decision": 8}\'')
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, env=with_coordinator(script))
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert "fleet coordinator" in outcome.reason and "2 message(s) today" in outcome.reason
+    assert _audit(db) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["exit 1", "echo nonsense", 'echo \'{"allowed": "yes"}\'', "echo", 'echo \'{"allowed": true}\'; exit 3'],
+)
+def test_a_coordinator_that_cannot_be_understood_means_no_message_this_time(db, tmp_path, body):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, env=with_coordinator(coordinator_script(tmp_path, body)))
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert "could not be asked" in outcome.reason
+
+
+def test_a_coordinator_that_is_named_but_missing_means_no_message(db, tmp_path):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+
+    outcome = act(db, judgement, publisher, env=with_coordinator(tmp_path / "not-there"))
+
+    assert (outcome.sent, publisher.sent) == (False, [])
+    assert "could not be asked" in outcome.reason
+
+
+def test_the_next_look_asks_again_and_sends_once_deb_allows(db, tmp_path):
+    one_blocker(db)
+    (judgement,) = judge(db, Gateway(answer()))
+    publisher = Publisher()
+    no = coordinator_script(tmp_path, 'echo \'{"allowed": false, "reason": "wait", "decision": 1}\'')
+    act(db, judgement, publisher, env=with_coordinator(no))
+    yes = coordinator_script(tmp_path, 'echo \'{"allowed": true, "reason": "Allowed.", "decision": 2}\'')
+
+    outcome = act(db, judgement, publisher, now=NOW + timedelta(hours=3), env=with_coordinator(yes))
+
+    assert outcome.sent
+    assert len(publisher.sent) == 1

@@ -6476,3 +6476,7 @@ Decided by the operator: the agent is to send by itself, not to be shown for app
 **Not covered.** These messages are not in the `nudges` table, so the opt-in shared nudge cap does not count them (the one-a-day-per-person limit above is the agent's own). DEB's autonomy level for these actions is still `observe` and does not gate the send: the gate is this setting and DEB's kill switch.
 
 **Takes effect** when both runners are restarted with the setting on. Tests: `tests/unit/test_blocker_sender.py` (17).
+
+## 2026-12-21 (later still): the blocker agent asks DEB's traffic control before each message
+
+Step 9 of the plan starts with a coordinator in DEB (`deb coordinate`): limits across every agent on messages to a person (2 a day, 2 hours apart) and in all (40 a day), the kill switch and holds. DEB tells each agent it starts the command in `DEB_COORDINATOR_COMMAND` (and its name in `DEB_AGENT_NAME`). `p1.blocker_agent.coordinator` asks before each nudge or escalation, after the agent's own checks and before a proposal is made; no answer, or one that cannot be understood, means no message this time (the next look asks again). With no command named (an agent DEB did not start) it keeps to its own limits. The person's name goes to DEB's script on this Mac only. Tests: `tests/unit/test_blocker_sender.py`; the unit conftest unsets both variables.
