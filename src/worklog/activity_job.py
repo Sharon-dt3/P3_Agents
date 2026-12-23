@@ -16,6 +16,7 @@ from p1.storage.db import DEFAULT_DB_PATH
 from worklog import job
 from worklog.config import ProjectConfig
 from worklog.hours import week_start_for
+from worklog.identity import identify
 from worklog.jira_activity import JiraActivityReader, render_activity
 from worklog.sources.base import SourceError
 
@@ -25,7 +26,8 @@ def build_activity_content(config: ProjectConfig, reader: JiraActivityReader, fi
     only = tuple(config.jira.project_keys) if config.jira else ()
     summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc), only=only)
     refs = sorted({f"jira:{issue}" for project in summary.projects for issue in project.touched})
-    return render_activity(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day), refs
+    text = render_activity(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day)
+    return identify(config, text), refs
 
 
 def _run(

@@ -25,6 +25,7 @@ from p1.storage.db import DEFAULT_DB_PATH
 from worklog.audit import write_audit
 from worklog.config import ProjectConfig
 from worklog.hours import breakdown_for_day, breakdown_for_week, dedupe, week_start_for
+from worklog.identity import identify
 from worklog.models import SourceProblem
 from worklog.report import render_daily, render_weekly, source_refs
 from worklog.sources.base import SourceError, WorkRecordSource, read_source
@@ -154,7 +155,7 @@ def run_daily_report(
         proposal_type=DAILY_TYPE,
         key=f"{config.project_id}:{day.isoformat()}:worklog_daily_publish",
         day_text=day.isoformat(),
-        content=render_daily(config, breakdown, problems),
+        content=identify(config, render_daily(config, breakdown, problems)),
         refs=source_refs(shown),
         incomplete=bool(problems),
         allow_auto_approve=allow_auto_approve,
@@ -190,7 +191,7 @@ def run_weekly_report(
         proposal_type=WEEKLY_TYPE,
         key=f"{config.project_id}:{first_day.isoformat()}:worklog_weekly_publish",
         day_text=first_day.isoformat(),
-        content=render_weekly(config, week, problems),
+        content=identify(config, render_weekly(config, week, problems)),
         refs=source_refs(shown),
         incomplete=bool(problems),
         allow_auto_approve=allow_auto_approve,

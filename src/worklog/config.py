@@ -78,6 +78,8 @@ class ProjectConfig:
     alert_channel_id: str | None = None  # where problems with the agent itself (a run that failed or never happened, a report nobody approved) are posted
     alert_after_minutes: int = 120  # a run that has not happened this long after its time is reported as missed
     approval_overdue_hours: int = 24  # a report waiting for a decision (or approved and not sent) this long is reported
+    agent_name: str | None = None  # the name DEB gives the agent that runs this file; set only for an agent DEB made, and then every report says who made it
+    channel_name: str | None = None  # what people call target_channel_id, written beside it by DEB; said on the report so a reader knows where it was posted
 
     @property
     def day_offset(self) -> int:
@@ -185,6 +187,12 @@ def _check_timezones_fit(where: str, project_tz: str, people: list[PersonConfig]
                 f"{where} person {person.person_id}: their day in {person.timezone} ends at {needed.strftime('%H:%M')} {project_tz} the next day, which is after "
                 f"the report time {report_time}. Set schedule.daily_report_time to {needed.strftime('%H:%M')} or later."
             )
+
+
+def _text_or_none(value) -> str | None:
+    """A setting that is only a name: blank or missing means it is not set."""
+    text = str(value).strip() if value is not None else ""
+    return text or None
 
 
 def _parse_require_approval(publish: dict, where: str) -> bool:
@@ -504,6 +512,8 @@ def parse_project_config(data: dict) -> ProjectConfig:
         alert_channel_id=alert_channel,
         alert_after_minutes=alert_minutes,
         approval_overdue_hours=approval_hours,
+        agent_name=_text_or_none(data.get("agent_name")),
+        channel_name=_text_or_none(publish.get("channel_name")),
     )
 
 
