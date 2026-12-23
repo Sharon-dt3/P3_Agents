@@ -17,6 +17,7 @@ from worklog import job
 from worklog.azure_devops_activity import AZURE_DEVOPS, AzureDevOpsActivityReader
 from worklog.config import AZURE_DEVOPS_ACTIVITY, JIRA_ACTIVITY, ProjectConfig
 from worklog.hours import week_start_for
+from worklog.identity import identify
 from worklog.jira_activity import JIRA, JiraActivityReader, render_activity
 from worklog.sources.base import SourceError
 
@@ -35,7 +36,7 @@ def build_activity_content(config: ProjectConfig, reader: ActivityReader, first_
     prefix = "jira" if config.report == JIRA_ACTIVITY else "azure_devops"
     refs = sorted({f"{prefix}:{issue}" for project in summary.projects for issue in project.touched})
     text = render_activity(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day)
-    return text, refs, bool(summary.problems)
+    return identify(config, text), refs, bool(summary.problems)
 
 
 def _run(

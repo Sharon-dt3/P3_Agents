@@ -17,6 +17,7 @@ from p1.storage.db import DEFAULT_DB_PATH
 from worklog import job
 from worklog.config import ProjectConfig
 from worklog.hours import week_start_for
+from worklog.identity import identify
 from worklog.sources.base import SourceError
 from worklog.timesheet_activity import TimesheetReader, render_timesheets
 
@@ -27,7 +28,7 @@ def build_timesheet_content(
     """The report text for a period, the timesheet rows it cites, and whether it is incomplete. Raises SourceError when nothing could be read."""
     summary = reader.read(first_day, last_day, now=now or datetime.now(timezone.utc))
     text = render_timesheets(summary, working_days=config.working_days, non_working_dates=config.non_working_dates, expected_minutes=config.expected_minutes_per_day)
-    return text, sorted({f"excel:{e.entry_id}" for e in summary.entries}), bool(summary.problems)
+    return identify(config, text), sorted({f"excel:{e.entry_id}" for e in summary.entries}), bool(summary.problems)
 
 
 def _run(
