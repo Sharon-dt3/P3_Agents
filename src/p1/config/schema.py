@@ -37,6 +37,9 @@ class ChannelConfig(BaseModel):
     # Messages posted before this date are never stored or classified, so a channel with a long history starts
     # clean. Kept in the YAML file only, like team_id.
     history_start: date | None = None
+    # The repositories whose commits its summary lists, written `github:owner/name`. Read for a channel added in DEB
+    # (p1.channel_instance); the first two channels are named in P1_CHANNEL_REPOS. Kept in the YAML file only.
+    repositories: list[str] = Field(default_factory=list)
     allowlisted: bool = True
 
     roster: list[str] = Field(min_length=1)

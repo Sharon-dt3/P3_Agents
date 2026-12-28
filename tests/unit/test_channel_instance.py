@@ -8,7 +8,9 @@ from __future__ import annotations
 import importlib
 import os
 import sqlite3
+import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ from p1.publishing.daily_job import (
     FIRST_PUBLISH_ENV,
     publish_approver,
 )
+from p1.reporting.commit_section import commit_section, repos_for
 from p1.storage.db import get_connection, init_db
 
 CHANNEL = "19:made-up-channel@thread.tacv2"
@@ -78,6 +81,55 @@ def test_an_instance_is_pointed_at_its_own_folder_and_away_from_the_first_channe
     assert environ == settings_for(folder.resolve())
     assert environ["P1_DB_PATH"] == instance.db_path == str(folder.resolve() / "p1.db")
     assert environ["SUPABASE_DB_URL"] == "" and environ["P1_BLOCKER_AGENT_SENDS"] == "0"
+
+
+def _name_repositories(folder: Path, *repositories: str) -> None:
+    file = folder / "channels" / "channel.yaml"
+    listed = ", ".join(f'"{each}"' for each in repositories)
+    file.write_text(file.read_text() + f"repositories: [{listed}]\n")
+
+
+def _repository(path: Path, *authors: str) -> Path:
+    def git(*arguments: str, **environment: str) -> None:
+        subprocess.run(["git", "-C", str(path), *arguments], check=True, capture_output=True, env={**os.environ, **environment})
+
+    path.mkdir()
+    git("init", "--quiet")
+    for author in authors:
+        when = "2026-06-01T09:00:00Z"
+        git("commit", "--quiet", "--allow-empty", "-m", f"Work by {author}",
+            GIT_AUTHOR_NAME=author, GIT_AUTHOR_EMAIL="a@example.org", GIT_AUTHOR_DATE=when,
+            GIT_COMMITTER_NAME=author, GIT_COMMITTER_EMAIL="a@example.org", GIT_COMMITTER_DATE=when)
+    return path
+
+
+def test_an_instance_reads_the_repositories_its_own_channel_file_names_and_no_others(tmp_path, monkeypatch):
+    folder = _folder(tmp_path)
+    _name_repositories(folder, "github:acme/claims-api", "github:acme/claims-web")
+    monkeypatch.setattr(os, "environ", {**os.environ, "P1_CHANNEL_REPOS": "Made up=/somewhere/else"})
+
+    enter(folder)
+
+    assert [str(each) for each in repos_for("Made up", CHANNEL)] == ["github:acme/claims-api", "github:acme/claims-web"]
+
+
+def test_an_instance_with_no_repositories_has_no_commit_section(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "environ", {**os.environ, "P1_CHANNEL_REPOS": "Made up=/somewhere/else"})
+
+    enter(_folder(tmp_path))
+
+    assert commit_section("Made up", CHANNEL, date(2026, 6, 1), "UTC") == []
+
+
+def test_an_instances_summary_lists_every_authors_commits(tmp_path, monkeypatch):
+    folder = _folder(tmp_path)
+    _name_repositories(folder, str(_repository(tmp_path / "claims", "Ann", "Ben")))
+    monkeypatch.setattr(os, "environ", {**os.environ, "P1_COMMIT_AUTHORS": "Someone=Ann"})
+
+    enter(folder)
+    lines = "\n".join(commit_section("Made up", CHANNEL, date(2026, 6, 1), "UTC"))
+
+    assert "## Commits (2)" in lines and "Work by Ann" in lines and "Work by Ben" in lines
 
 
 def test_a_folder_without_exactly_one_channel_is_refused(tmp_path):
