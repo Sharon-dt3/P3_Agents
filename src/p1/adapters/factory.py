@@ -16,6 +16,7 @@ that check rather than add a new guarantee. See DECISION_LOG.md.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 from p1.adapters.teams_publisher import TeamsPublisher
 from p1.adapters.teams_publisher_mock import DEFAULT_LOG_PATH, LogPublisher
@@ -52,7 +53,8 @@ def get_teams_reader(db_path: str = DEFAULT_DB_PATH) -> TeamsReader:
     return ScopedTeamsReader(reader, allowlisted_channel_ids, db_path=db_path)
 
 
-def get_teams_publisher() -> TeamsPublisher:
+def get_teams_publisher(*, team_id: str | None = None, team_id_for: Callable[[str], str | None] | None = None) -> TeamsPublisher:
+    """team_id: send every channel post to this Team. team_id_for: the Team of each channel. With neither, the posting flow's own Team."""
     mode = os.environ.get("TEAMS_PUBLISHER_MODE", "mock")
 
     if mode == "mock":
@@ -66,5 +68,5 @@ def get_teams_publisher() -> TeamsPublisher:
         flow_url = os.environ.get("POWER_AUTOMATE_FLOW_URL")
         if not flow_url:
             raise RuntimeError("TEAMS_PUBLISHER_MODE=power_automate requires POWER_AUTOMATE_FLOW_URL")
-        return PowerAutomateTeamsPublisher(flow_url=flow_url)
+        return PowerAutomateTeamsPublisher(flow_url=flow_url, team_id_for=(lambda _channel: team_id) if team_id else team_id_for)
     raise ValueError(f"Unknown TEAMS_PUBLISHER_MODE: {mode!r}")

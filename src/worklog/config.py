@@ -81,6 +81,7 @@ class ProjectConfig:
     approval_overdue_hours: int = 24  # a report waiting for a decision (or approved and not sent) this long is reported
     agent_name: str | None = None  # the name DEB gives the agent that runs this file; set only for an agent DEB made, and then every report says who made it
     channel_name: str | None = None  # what people call target_channel_id, written beside it by DEB; said on the report so a reader knows where it was posted
+    team_id: str | None = None  # the Teams team of target_channel_id, written by DEB from the channel's link; none means the posting flow's own team
 
     @property
     def day_offset(self) -> int:
@@ -523,6 +524,7 @@ def parse_project_config(data: dict) -> ProjectConfig:
         approval_overdue_hours=approval_hours,
         agent_name=_text_or_none(data.get("agent_name")),
         channel_name=_text_or_none(publish.get("channel_name")),
+        team_id=_text_or_none(publish.get("team_id")),
     )
 
 

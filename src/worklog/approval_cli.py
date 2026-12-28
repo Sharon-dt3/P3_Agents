@@ -19,9 +19,10 @@ from pathlib import Path
 
 from worklog import approval
 from worklog.audit import read_audit
-from worklog.publishers import SHADOW, TEAMS, build_publisher
+from worklog.publishers import SHADOW, TEAMS, build_publisher, teams_of
 from worklog.refresh import make_activity_refresher
 from worklog.secrets import EnvSecretProvider
+from worklog.wiring import load_projects
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,7 +87,8 @@ def main(argv: list[str] | None = None, *, base_dir: str | Path | None = None, p
         allowed = approval.allowed_approvers_for(base / args.projects_dir, project_id)
         if args.command == "approve":
             try:
-                publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+                teams = teams_of(load_projects(base / args.projects_dir).projects)
+                publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file, **({"teams": teams} if teams else {}))
             except (RuntimeError, ValueError) as exc:
                 print_fn(f"could not set up the publisher: {exc}")
                 return 2

@@ -22,6 +22,8 @@ the code level too, not just at the Azure AD app-registration level.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx
 from spine.approval.kill_switch import kill_switch_pressed
 from spine.approval.write_guard import KillSwitchPressedError
@@ -41,17 +43,19 @@ class PowerAutomatePublishError(Exception):
 
 
 class PowerAutomateTeamsPublisher(TeamsPublisher):
-    def __init__(self, flow_url: str, *, timeout: float = 10.0, client: httpx.Client | None = None) -> None:
+    def __init__(self, flow_url: str, *, timeout: float = 10.0, client: httpx.Client | None = None, team_id_for: Callable[[str], str | None] | None = None) -> None:
         self._flow_url = flow_url
+        self._team_id_for = team_id_for
         self._client = client or httpx.Client(timeout=timeout)
 
     def post_channel_message(self, channel_id: str, content: str) -> dict:
-        return self._post(action_type=CHANNEL_POST, target=channel_id, content=content)
+        team_id = self._team_id_for(channel_id) if self._team_id_for else None
+        return self._post(action_type=CHANNEL_POST, target=channel_id, content=content, team_id=team_id)
 
     def post_direct_message(self, member_id: str, content: str) -> dict:
         return self._post(action_type=DIRECT_MESSAGE, target=member_id, content=content)
 
-    def _post(self, *, action_type: str, target: str, content: str) -> dict:
+    def _post(self, *, action_type: str, target: str, content: str, team_id: str | None = None) -> dict:
         # DEB's kill switch (PL-04, ADR-020): the last place anything can stop. Every real send of this program ends
         # here, so a send that got past every other check (or never went through one) is still not made.
         if kill_switch_pressed():
@@ -59,7 +63,7 @@ class PowerAutomateTeamsPublisher(TeamsPublisher):
         try:
             resp = self._client.post(
                 self._flow_url,
-                json={"action_type": action_type, "target": target, "content": content},
+                json={"action_type": action_type, "target": target, "content": content} | ({"team_id": team_id} if team_id else {}),
             )
         except httpx.RequestError as exc:
             raise PowerAutomatePublishError(
