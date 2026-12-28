@@ -64,20 +64,23 @@ load-bearing on its own:
    gate already makes escalation strictly downstream of nudging. See
    DECISION_LOG.md for why this was chosen over a second config flag.
 
-4. Per-streak cap, per-person approval gating -- exactly CHN-17/18/21's
-   idempotency-key + proposal-status pattern, keyed on (channel_id,
-   member_id, streak_start_date) instead of (channel_id, date) or
-   (channel_id, member_id, date, sequence). Because the key is the
-   streak's OWN start date, not the day the job happens to run on, a
-   streak that keeps growing past the threshold (day 4, day 5, ...) is
-   never re-escalated -- guarded_send() reports ALREADY_SENT the same
-   way a repeat digest publish attempt does. Only once the person
-   actually contributes again (breaking the streak) and then misses
-   the threshold again does a NEW streak_start_date produce a new,
-   independent escalation. EscalationStore.has_ever_been_escalated() --
-   scoped per person, not per streak -- decides whether THAT escalation
-   auto-approves or is left pending, the same "asked once, at creation"
-   posture as CHN-21's has_ever_been_nudged() check.
+4. One per threshold's worth of missed days, per-person approval
+   gating -- CHN-17/18/21's idempotency-key + proposal-status pattern.
+   A streak is escalated when it reaches the threshold and again each
+   time that many more working days are missed (2026-12-26; it used to
+   be once per streak, so a long silence, or one rejected escalation,
+   was never raised again). "Since the last one" is counted from the
+   day it was raised or sent, whichever is later, and applies whether it
+   was sent or rejected. One still waiting for a person is not joined by
+   a second. The first is keyed (channel_id, member_id,
+   streak_start_date) and each repeat adds the day it was raised. An
+   earlier escalation belongs to this streak when it was raised on or
+   after the streak's first day -- not when its start date matches,
+   because that date moves once a streak is longer than the lookback.
+   EscalationStore.has_ever_been_escalated() -- scoped per person, not
+   per streak -- decides whether an escalation auto-approves or is left
+   pending, the same "asked once, at creation" posture as CHN-21's
+   has_ever_been_nudged() check.
 """
 
 from __future__ import annotations
@@ -215,6 +218,29 @@ def _streak_dates_ending_at(
     return dates
 
 
+def _escalation_key(
+    channel_id: str,
+    member_id: str,
+    streak_dates: list[date_type],
+    date_str: str,
+    threshold: int,
+    *,
+    proposal_store: ProposalStore,
+    escalation_store: EscalationStore,
+) -> str:
+    """The key of the escalation this streak is now due: a new one, or the one already raised about it (guarantee 4)."""
+    first = f"{channel_id}:{member_id}:{streak_dates[0].isoformat()}"
+    last = escalation_store.latest(channel_id, member_id)
+    if last is None or last["date"] < streak_dates[0].isoformat():
+        return first
+    proposal = proposal_store.get_by_idempotency_key(last["idempotency_key"])
+    if proposal is None or proposal.status not in (APPLIED, REJECTED):
+        return last["idempotency_key"]  # still on its way
+    since = max(last["date"], (last["sent_at"] or "")[:10])
+    missed_since = sum(1 for day in streak_dates if day.isoformat() > since)
+    return f"{first}:{date_str}" if missed_since >= threshold else last["idempotency_key"]
+
+
 def _evidence_days(
     member_id: str,
     streak_dates: list[date_type],
@@ -315,7 +341,7 @@ def run_escalation_job(
     eligible = _eligible_candidates(records)
     ledger_cache: dict[date_type, list[ParticipationRecord]] = {resolved_day: records}
 
-    excepted = {e.member_id for e in config.exceptions}
+    excepted = config.excepted_ids_on(resolved_day)
     results: list[EscalationResult] = []
     for record in sorted(eligible, key=lambda r: r.member_id):
         # The real, always-executed exceptions check -- independent of
@@ -372,7 +398,10 @@ def _evaluate_member(
         )
 
     streak_start = streak_dates[0]
-    escalation_key = f"{channel_id}:{member_id}:{streak_start.isoformat()}"
+    escalation_key = _escalation_key(
+        channel_id, member_id, streak_dates, date_str, config.escalation_threshold_days,
+        proposal_store=proposal_store, escalation_store=escalation_store,
+    )
     proposal = proposal_store.get_by_idempotency_key(escalation_key)
 
     if proposal is None:
@@ -437,7 +466,8 @@ def _evaluate_member(
             return EscalationResult(channel_id, member_id, date_str, REJECTED_STATUS, "this escalation was rejected")
         if current_status == APPLIED:
             return EscalationResult(
-                channel_id, member_id, date_str, ALREADY_SENT, "already escalated for this streak",
+                channel_id, member_id, date_str, ALREADY_SENT,
+                f"already escalated; the next one follows {config.escalation_threshold_days} more missed working days",
             )
         raise  # pragma: no cover -- defensive; no other status refuses
 

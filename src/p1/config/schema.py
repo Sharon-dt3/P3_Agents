@@ -18,11 +18,25 @@ WORKING_DAY_NAMES = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 class ExceptionEntry(BaseModel):
     member_id: str
     reason: str
+    # Last day this applies, entered on its own. None means until removed. Never read out of `reason`.
+    until: date | None = None
+
+    def applies_on(self, day: date) -> bool:
+        return self.until is None or day <= self.until
+
+
+NOBODY_YET = "Nobody is listed yet"
+"""The roster of a channel added in DEB before its people are known: a roster needs at least one entry."""
 
 
 class ChannelConfig(BaseModel):
     channel_id: str
     display_name: str
+    # The Team (its M365 groupId) this channel is in. None: the one in GRAPH_TEAM_ID. Kept in the YAML file only.
+    team_id: str | None = None
+    # Messages posted before this date are never stored or classified, so a channel with a long history starts
+    # clean. Kept in the YAML file only, like team_id.
+    history_start: date | None = None
     allowlisted: bool = True
 
     roster: list[str] = Field(min_length=1)
@@ -51,6 +65,15 @@ class ChannelConfig(BaseModel):
     exceptions: list[ExceptionEntry] = Field(default_factory=list)
 
     version: int = 1
+
+    def excepted_ids_on(self, day: date) -> set[str]:
+        """Who is excused on this day, honouring each entry's end date."""
+        return {e.member_id for e in self.exceptions if e.applies_on(day)}
+
+    @field_validator("team_id", "history_start", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("working_days")
     @classmethod

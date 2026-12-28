@@ -467,39 +467,107 @@ def test_a_rejected_escalation_never_sends_on_any_rerun(db_path):
     assert publisher.calls == []
 
 
-# --- the same continuous streak is never escalated twice -----------------------
+# --- a continuing streak is escalated again every threshold's worth of days ----
 
 
-def test_the_same_continuous_streak_is_never_escalated_twice(db_path):
-    config = _config()
+def _silent(db_path, *days):
+    """dave has been nudged and says nothing on `days`; alice posts, so each day is a real one."""
     _seed_previously_nudged(db_path, "esc-channel", "dave")
     _seed_anchor(db_path, "dave")
-    for d in (MON, TUE, WED):
+    for d in days:
         _seed_contributes(db_path, "alice", d, "m")
-    publisher = _RecordingPublisher()
 
-    run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path)
-    proposal_store = ProposalStore(db_path)
-    proposal_store.approve(
-        proposal_store.get_by_idempotency_key(f"esc-channel:dave:{MON.isoformat()}").id, approver_id="priya",
-    )
-    run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path)
-    assert len(publisher.calls) == 1
 
-    # dave is still silent on THU -- the streak is now 4 days long, but
-    # its streak_start_date (MON) hasn't changed, so this must report
-    # ALREADY_SENT, not a second escalation.
-    _seed_contributes(db_path, "alice", THU, "m")
-    results = run_escalation_job(config.channel_id, config, publisher, day=THU, db_path=db_path)
-
-    assert _result_for(results, "dave").status == ALREADY_SENT
-    assert len(publisher.calls) == 1  # never resent
+def _count(db_path):
     conn = get_connection(db_path)
     try:
-        count = conn.execute("SELECT COUNT(*) AS n FROM escalations WHERE member_id = 'dave'").fetchone()["n"]
+        return conn.execute("SELECT COUNT(*) AS n FROM escalations WHERE member_id = 'dave'").fetchone()["n"]
     finally:
         conn.close()
-    assert count == 1
+
+
+def _sent_on(monkeypatch, day):
+    """The job stamps a send with the clock; here the clock reads `day`."""
+    monkeypatch.setattr("p1.escalations.escalation_job._now_iso", lambda: f"{day.isoformat()}T12:00:00+00:00")
+
+
+def test_a_continuing_streak_is_escalated_again_after_each_three_more_missed_days(db_path, monkeypatch):
+    config = _config()
+    _silent(db_path, MON, TUE, WED, THU, FRI, MON2, TUE2, WED2)
+    publisher = _RecordingPublisher()
+
+    def run(day):
+        _sent_on(monkeypatch, day)
+        results = run_escalation_job(
+            config.channel_id, config, publisher, day=day, db_path=db_path, auto_approve_first=True,
+        )
+        return _result_for(results, "dave").status
+
+    assert run(WED) == SENT
+    assert run(THU) == ALREADY_SENT and run(FRI) == ALREADY_SENT  # one and two more days: not yet
+    assert run(MON2) == SENT  # the third
+    assert run(MON2) == ALREADY_SENT  # a rerun of that day
+    assert run(TUE2) == ALREADY_SENT
+    assert len(publisher.calls) == 2 and _count(db_path) == 2
+    assert "missed 6 consecutive" in publisher.calls[1][1]
+
+
+def test_a_rejected_escalation_is_raised_again_after_three_more_missed_days(db_path):
+    config = _config()
+    _silent(db_path, MON, TUE, WED, THU, FRI, MON2)
+    publisher = _RecordingPublisher()
+    proposals = ProposalStore(db_path)
+
+    run_escalation_job(config.channel_id, config, publisher, day=WED, db_path=db_path)
+    proposals.reject(proposals.get_by_idempotency_key(f"esc-channel:dave:{MON.isoformat()}").id, approver_id="priya")
+    early = run_escalation_job(config.channel_id, config, publisher, day=FRI, db_path=db_path)
+    later = run_escalation_job(config.channel_id, config, publisher, day=MON2, db_path=db_path)
+
+    assert _result_for(early, "dave").status == REJECTED_STATUS
+    assert _result_for(later, "dave").status == AWAITING_APPROVAL  # nothing was ever sent, so a person still decides
+    assert publisher.calls == [] and _count(db_path) == 2
+
+
+def test_the_three_days_are_counted_from_when_a_late_approval_was_sent(db_path, monkeypatch):
+    config = _config()
+    _silent(db_path, MON, TUE, WED, THU, FRI, MON2, TUE2, WED2)
+    publisher = _RecordingPublisher()
+    proposals = ProposalStore(db_path)
+
+    def run(day):
+        _sent_on(monkeypatch, day)
+        return _result_for(run_escalation_job(config.channel_id, config, publisher, day=day, db_path=db_path), "dave").status
+
+    assert run(WED) == AWAITING_APPROVAL
+    proposals.approve(proposals.get_by_idempotency_key(f"esc-channel:dave:{MON.isoformat()}").id, approver_id="priya")
+    assert run(FRI) == SENT  # approved two days late
+    assert run(MON2) == ALREADY_SENT and run(TUE2) == ALREADY_SENT
+    assert run(WED2) == SENT  # three missed days after the send, and it needs no one now
+    assert len(publisher.calls) == 2
+
+
+def test_one_waiting_for_a_person_is_not_joined_by_another(db_path):
+    config = _config()
+    _silent(db_path, MON, TUE, WED, THU, FRI, MON2, TUE2, WED2)
+    publisher = _RecordingPublisher()
+
+    for day in (WED, MON2, WED2):
+        results = run_escalation_job(config.channel_id, config, publisher, day=day, db_path=db_path)
+        assert _result_for(results, "dave").status == AWAITING_APPROVAL
+
+    assert _count(db_path) == 1 and publisher.calls == []
+
+
+def test_a_streak_longer_than_the_lookback_is_not_escalated_every_day(db_path, monkeypatch):
+    monkeypatch.setattr("p1.escalations.escalation_job._MAX_STREAK_LOOKBACK_CALENDAR_DAYS", 3)
+    config = _config()
+    _silent(db_path, MON, TUE, WED, THU, FRI)
+    publisher = _RecordingPublisher()
+
+    for day in (WED, THU, FRI):  # the walk's first day moves with each
+        run_escalation_job(config.channel_id, config, publisher, day=day, db_path=db_path, auto_approve_first=True)
+
+    assert len(publisher.calls) == 1
 
 
 def test_a_broken_streak_that_recurs_creates_a_new_escalation_and_auto_approves(db_path):

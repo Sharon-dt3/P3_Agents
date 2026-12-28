@@ -63,6 +63,7 @@ in the first place.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
@@ -90,6 +91,20 @@ from p1.storage.digests_repo import DigestStore
 # always honestly attributable to the job itself, distinguishable at a
 # glance from every approver_id a real person's approval ever sets.
 AUTO_APPROVE_APPROVER_ID = "system:auto_approve_after_first_publish"
+
+# Switched on, a channel's FIRST digest and roll-up are approved by the job too. Off unless set: the two first channels keep
+# their first post for a person. An instance made for one channel sets it (p1.channel_instance): choosing the channel was the
+# person's yes. The approver id says which rule decided.
+FIRST_PUBLISH_ENV = "P1_AUTO_APPROVE_FIRST_PUBLISH"
+FIRST_PUBLISH_APPROVER_ID = "system:auto_approve_first_publish"
+SYSTEM_APPROVERS = (AUTO_APPROVE_APPROVER_ID, FIRST_PUBLISH_APPROVER_ID)
+
+
+def publish_approver(is_first_publish_ever: bool) -> str | None:
+    """Who approves a new publish proposal by itself: None leaves it for a person."""
+    if not is_first_publish_ever:
+        return AUTO_APPROVE_APPROVER_ID
+    return FIRST_PUBLISH_APPROVER_ID if os.environ.get(FIRST_PUBLISH_ENV) == "1" else None
 
 SKIPPED_NON_WORKING_DAY = "skipped_non_working_day"
 AWAITING_APPROVAL = "awaiting_approval"
@@ -186,8 +201,8 @@ def run_daily_digest_job(
             source_refs=source_refs,
             idempotency_key=publish_key,
         )
-        if not is_first_publish_ever:
-            proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+        if approver := publish_approver(is_first_publish_ever):
+            proposal = proposal_store.approve(proposal.id, approver_id=approver)
         # If this IS the first publish ever, proposal is left PENDING --
         # the guarded_send() call below refuses it (and logs that
         # refusal to write_log) exactly like any other pending proposal
@@ -206,13 +221,13 @@ def run_daily_digest_job(
         proposal = proposal_store.refresh_payload(
             proposal.id, payload=publish_payload, source_refs=source_refs,
         )
-    elif proposal.status == APPROVED and proposal.approver_id == AUTO_APPROVE_APPROVER_ID:
+    elif proposal.status == APPROVED and proposal.approver_id in SYSTEM_APPROVERS:
         # Approved by the system itself (no human vetted this wording) but never
         # sent -- a failed send being retried later. Carry current content, not
         # the snapshot from the first attempt. See ProposalStore.refresh_payload.
         proposal = proposal_store.refresh_payload(
             proposal.id, payload=publish_payload, source_refs=source_refs,
-            also_if_approved_by=AUTO_APPROVE_APPROVER_ID,
+            also_if_approved_by=proposal.approver_id,
         )
 
     def send_fn():

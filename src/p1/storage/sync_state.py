@@ -51,3 +51,28 @@ class SyncStateStore:
             conn.commit()
         finally:
             conn.close()
+
+    def remember_old_roots(self, channel_id: str, roots: list[tuple[str, str]]) -> None:
+        """roots: (message_id, posted_at) of root messages skipped for being before the channel's history_start,
+        kept only so their new replies can still be fetched."""
+        if not roots:
+            return
+        conn = get_connection(self._db_path)
+        try:
+            conn.executemany(
+                "INSERT OR IGNORE INTO old_thread_roots (message_id, channel_id, posted_at) VALUES (?, ?, ?)",
+                [(message_id, channel_id, posted_at) for message_id, posted_at in roots],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def list_old_root_ids(self, channel_id: str) -> list[str]:
+        conn = get_connection(self._db_path)
+        try:
+            rows = conn.execute(
+                "SELECT message_id FROM old_thread_roots WHERE channel_id = ? ORDER BY posted_at", (channel_id,)
+            ).fetchall()
+        finally:
+            conn.close()
+        return [row["message_id"] for row in rows]

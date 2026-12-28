@@ -110,6 +110,34 @@ class SharedNudgeCap:
         return SharedCapReading(member_id, day, own, peers, self.cap)
 
 
+def channel_ledgers(db_path: str | Path) -> list[Path]:
+    """The databases of the other channels kept in this repository: the first channels' data/p1_live.db and each one
+    made in DEB under instances/. A new channel is counted without anyone listing it. A database kept anywhere else
+    has no neighbours."""
+    own = Path(db_path).resolve()
+    if own.name == "p1.db" and own.parent.parent.name == "instances":
+        root = own.parent.parent.parent
+    elif own.parent.name == "data":
+        root = own.parent.parent
+    else:
+        return []
+    found = [root / "data" / "p1_live.db", *sorted((root / "instances").glob("*/p1.db"))]
+    return [path for path in found if path != own and path.exists() and _may_hold_nudges(path)]
+
+
+def _may_hold_nudges(path: Path) -> bool:
+    """False only for a database that was opened and has no nudge ledger. One that cannot be opened is kept, so that
+    reading it fails and nobody is nudged until it can be."""
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nudges'").fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True
+
+
 def shared_cap_from_environment(db_path: str | Path, env: Mapping[str, str] | None = None) -> SharedNudgeCap | None:
     """None when the shared cap is not switched on. A set-but-bad value is an error, never a quiet default."""
     env = os.environ if env is None else env
@@ -119,4 +147,6 @@ def shared_cap_from_environment(db_path: str | Path, env: Mapping[str, str] | No
     if not raw.isdigit():
         raise ValueError(f"{ENV_CAP} must be a whole number of nudges per person per day, not {raw!r}")
     peers = [p.strip() for p in (env.get(ENV_PEERS) or "").split(",") if p.strip()]
+    listed = {Path(p).resolve() for p in peers}
+    peers += [str(path) for path in channel_ledgers(db_path) if path not in listed]
     return SharedNudgeCap(db_path=db_path, cap=int(raw), peer_paths=peers)

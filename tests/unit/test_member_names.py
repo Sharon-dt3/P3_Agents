@@ -134,13 +134,16 @@ def test_each_live_runner_refreshes_names_between_the_reply_sync_and_the_classif
     order = []
     monkeypatch.setattr(live, "_log", lambda line: None)
     monkeypatch.setattr(live, "get_access_token", lambda **kwargs: "token")
-    monkeypatch.setattr(live, "ChannelConfigStore", lambda: SimpleNamespace(get_effective_config=lambda *a, **k: "config"))
+    monkeypatch.setattr(live, "ChannelConfigStore", lambda: SimpleNamespace(
+        get_effective_config=lambda *a, **k: "config", team_id_for=lambda _channel, default: default,
+        history_start_for=lambda _channel: None,
+    ))
     monkeypatch.setattr(live, "GraphTeamsReader", lambda **kwargs: SimpleNamespace())
     monkeypatch.setattr(
         live, "ScopedTeamsReader",
         lambda raw, **kwargs: SimpleNamespace(note_known_message=lambda *a: None, marker="reader"),
     )
-    monkeypatch.setattr(live, "SyncStateStore", lambda db: None)
+    monkeypatch.setattr(live, "SyncStateStore", lambda db: SimpleNamespace(list_old_root_ids=lambda ch: []))
     monkeypatch.setattr(live, "MessageStore", lambda db: SimpleNamespace(list_root_message_ids=lambda ch: ["r1"]))
     monkeypatch.setattr(live, "sync_channel", lambda *a, **k: SimpleNamespace(resynced=False, messages_ingested=0))
     monkeypatch.setattr(live, "sync_channel_replies", lambda *a, **k: order.append("replies") or 0)

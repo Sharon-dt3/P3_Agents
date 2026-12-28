@@ -29,7 +29,7 @@ from spine.approval.proposals import ProposalStore
 from p1.storage.db import init_db
 from worklog import job
 from worklog.alerts import AlertDelivery, AlertStore, Outcome
-from worklog.publishers import SHADOW, TEAMS, build_publisher
+from worklog.publishers import SHADOW, TEAMS, build_publisher, teams_of
 from worklog.readiness_export import DEFAULT_KINDS, EXPORT_TIME, ReadinessExporter
 from worklog.runner import (
     DAILY,
@@ -133,7 +133,8 @@ def main(
     db_path.parent.mkdir(parents=True, exist_ok=True)
     init_db(db_path)
     try:
-        publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file)
+        teams = teams_of(projects)
+        publisher = build_publisher(args.publisher, shadow_path=base / args.shadow_file, **({"teams": teams} if teams else {}))
     except (RuntimeError, ValueError) as exc:
         print_fn(f"could not set up the publisher: {exc}")
         return 2

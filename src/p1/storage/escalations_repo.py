@@ -16,12 +16,10 @@ gets their next escalation left pending for a human to approve; once
 it flips True, a later escalation to the owner about that same person
 auto-approves. There is deliberately no per-day counter here (nudges
 have sent_count_for_day() for their per-day cap): an escalation's own
-cap is structural, not counted -- p1.escalations.escalation_job keys
-each escalation's idempotency_key on (channel_id, member_id,
-streak_start_date), so at most one escalation is ever sent per
-unbroken missed-day streak, however long that streak grows, and a
-fresh streak (after the person breaks it by posting a real update)
-gets its own key and can escalate again.
+cap is structural, not counted -- p1.escalations.escalation_job raises
+one when a missed-day streak reaches the threshold and another each
+time that many more working days are missed (see its docstring), from
+latest(), and each has its own idempotency_key.
 """
 
 from __future__ import annotations
@@ -75,6 +73,19 @@ class EscalationStore:
                 "SELECT channel_id, member_id, streak_start_date, date, proposal_id, sent_at, idempotency_key "
                 "FROM escalations WHERE idempotency_key = ?",
                 (idempotency_key,),
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row is not None else None
+
+    def latest(self, channel_id: str, member_id: str) -> dict | None:
+        """This person's most recent escalation in this channel, or None."""
+        conn = get_connection(self._db_path)
+        try:
+            row = conn.execute(
+                "SELECT channel_id, member_id, streak_start_date, date, proposal_id, sent_at, idempotency_key "
+                "FROM escalations WHERE channel_id = ? AND member_id = ? ORDER BY date DESC, id DESC LIMIT 1",
+                (channel_id, member_id),
             ).fetchone()
         finally:
             conn.close()

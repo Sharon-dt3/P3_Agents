@@ -6,21 +6,23 @@ here, and reads the one JSON line that comes back. The write goes through
 Copilot Studio connector use, so a change made from DEB gets the same checks, the same version bump
 and the same audit row as a change made anywhere else.
 
+`set_people` is what DEB runs when a channel is added with its members named.
+
 Nothing here prints, and nothing here reaches the network.
 """
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from typing import Any
 
 from p1.config.loader import ChannelConfigStore
 from p1.config.schema import ChannelConfig
-from p1.storage.db import DEFAULT_DB_PATH
-from p1.storage.members_repo import stored_display_name
+from p1.storage.db import DEFAULT_DB_PATH, get_connection, init_db
+from p1.storage.members_repo import stored_display_name, update_display_names
 
-ROSTER_LIMIT = 200
+ROSTER_LIMIT = 1000
 """The most people one channel's roster may have through this page."""
 TEXT_LIMIT = 200
 """The longest member id or reason this page accepts."""
@@ -39,17 +41,31 @@ def _person(member_id: str, db_path: str | Path) -> dict[str, str]:
     return {"member_id": member_id, "name": stored_display_name(member_id, db_path=db_path)}
 
 
+def _others(config: ChannelConfig, db_path: str | Path) -> list[dict[str, str]]:
+    """The people this database knows who are not on the roster, by name, so one can be added without typing an id."""
+    conn = get_connection(db_path)
+    try:
+        known = [row[0] for row in conn.execute("SELECT id FROM members ORDER BY lower(display_name), id LIMIT ?", (ROSTER_LIMIT,))]
+    finally:
+        conn.close()
+    listed = set(config.roster)
+    return [_person(member, db_path) for member in known if member not in listed]
+
+
 def describe(config: ChannelConfig, db_path: str | Path) -> dict[str, Any]:
-    """The channel's three editable settings, with each person's name beside their id."""
+    """The channel's three editable settings, with each person's name beside their id, and who else could be added."""
     return {
         "channel_id": config.channel_id,
         "name": config.display_name,
         "version": config.version,
         "roster": [_person(member, db_path) for member in config.roster],
+        "others": _others(config, db_path),
         "update_window_start": _clock(config.update_window_start),
         "update_window_end": _clock(config.update_window_end),
         "exceptions": [
-            {**_person(entry.member_id, db_path), "reason": entry.reason} for entry in config.exceptions
+            {**_person(entry.member_id, db_path), "reason": entry.reason,
+             **({"until": entry.until.isoformat()} if entry.until else {})}
+            for entry in config.exceptions
         ],
     }
 
@@ -92,8 +108,18 @@ def _exceptions(value: object) -> list[dict[str, str]]:
     for entry in value:
         if not isinstance(entry, dict):
             raise SettingsRefused("Every exception names a person and a reason.")
-        found.append({"member_id": _text(entry.get("member_id"), "member id"), "reason": _text(entry.get("reason"), "reason")})
+        each = {"member_id": _text(entry.get("member_id"), "member id"), "reason": _text(entry.get("reason"), "reason")}
+        if entry.get("until"):
+            each["until"] = _day(entry["until"], "end of an exception")
+        found.append(each)
     return found
+
+
+def _day(value: object, what: str) -> str:
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError as bad:
+        raise SettingsRefused(f"The {what} is not a date.") from bad
 
 
 def _clock_time(value: object, what: str) -> time:
@@ -119,7 +145,7 @@ def _differences(config: ChannelConfig, changes: dict[str, Any]) -> dict[str, An
         "roster": config.roster,
         "update_window_start": config.update_window_start,
         "update_window_end": config.update_window_end,
-        "exceptions": [{"member_id": e.member_id, "reason": e.reason} for e in config.exceptions],
+        "exceptions": [e.model_dump(mode="json", exclude_none=True) for e in config.exceptions],
     }
     return {name: value for name, value in given.items() if value != now[name]}
 
@@ -150,6 +176,31 @@ def save(
     except ValueError as refused:
         raise SettingsRefused(_first_reason(refused)) from refused
     return f"Saved. The settings are now at version {saved.version}.", describe(saved, db_path)
+
+
+def set_people(
+    channel_id: str,
+    people: object,
+    *,
+    updated_by: str,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    store: ChannelConfigStore | None = None,
+) -> tuple[str, dict]:
+    """Make these people the roster, and keep their names. `people` is a list of {"id", "name"}. A roster written
+    here is a person's, so the channel's member list never replaces it. Makes the database if it is not there yet,
+    as a channel's is not until its agent first runs."""
+    store = store or ChannelConfigStore()
+    if not isinstance(people, list) or not all(isinstance(each, dict) for each in people):
+        raise SettingsRefused("The people must be a list, each with an id and a name.")
+    named = [(_text(each.get("id"), "member id"), _text(each.get("name"), "name")) for each in people]
+    roster = _roster([member for member, _ in named])
+    init_db(db_path)
+    store.sync_to_db(db_path)  # as a runner does at start; a person's earlier settings are kept
+    current_config(store, channel_id, db_path)
+    update_display_names(dict(named), db_path=db_path)
+    saved = store.update_channel_config(channel_id, roster=roster, updated_by=updated_by, db_path=db_path)
+    count = "1 person is" if len(roster) == 1 else f"{len(roster)} people are"
+    return f"Saved. {count} on the roster.", describe(saved, db_path)
 
 
 def _first_reason(refused: ValueError) -> str:

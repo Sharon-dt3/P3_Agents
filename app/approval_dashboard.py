@@ -165,12 +165,13 @@ else:
         if st.button("Save configuration"):
             roster = [line.strip() for line in roster_text.splitlines() if line.strip()]
             exceptions = []
+            ends = {e.member_id: e.until for e in current.exceptions}  # this box has no place for an end date
             for line in exceptions_text.splitlines():
                 line = line.strip()
                 if not line:
                     continue
                 member_id, _, reason = line.partition(":")
-                exceptions.append({"member_id": member_id.strip(), "reason": reason.strip()})
+                exceptions.append({"member_id": member_id.strip(), "reason": reason.strip(), "until": ends.get(member_id.strip())})
             try:
                 new_config = config_store.update_channel_config(
                     selected_channel,

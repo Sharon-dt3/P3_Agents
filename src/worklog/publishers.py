@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,12 @@ class ScrubbedPublisher:
             raise PublishFailedError(scrub(f"{type(exc).__name__}: {exc}")) from None
 
 
-def build_publisher(kind: str, *, shadow_path: str | Path) -> Any:
+def teams_of(configs: Iterable[Any]) -> dict[str, str]:
+    """The team of each project's channel that names one. A channel without is in the posting flow's own team."""
+    return {config.target_channel_id: config.team_id for config in configs if config.team_id}
+
+
+def build_publisher(kind: str, *, shadow_path: str | Path, team_id: str | None = None, teams: Mapping[str, str] | None = None) -> Any:
     if kind == SHADOW:
         return ShadowPublisher(shadow_path)
     if kind == TEAMS:
@@ -61,5 +67,6 @@ def build_publisher(kind: str, *, shadow_path: str | Path) -> Any:
             )
         from p1.adapters.factory import get_teams_publisher
 
-        return ScrubbedPublisher(get_teams_publisher())
+        where = {"team_id": team_id} if team_id else {"team_id_for": teams.get} if teams else {}
+        return ScrubbedPublisher(get_teams_publisher(**where))
     raise ValueError(f"publisher must be {SHADOW} or {TEAMS}, got {kind!r}")

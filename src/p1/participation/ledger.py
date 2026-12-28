@@ -113,7 +113,7 @@ def build_ledger(
     day_messages = [row for row in rows if to_local(row["posted_at"], config.timezone).date() == day]
 
     roster = set(config.roster)
-    excepted = {e.member_id for e in config.exceptions}
+    excepted = config.excepted_ids_on(day)
 
     contributors: set[str] = set()
     posted: set[str] = set()

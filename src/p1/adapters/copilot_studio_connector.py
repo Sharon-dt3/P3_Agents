@@ -146,6 +146,6 @@ def handle_update_channel_config(request: dict, *, db_path: str | Path = DEFAULT
         "roster": new_config.roster,
         "update_window_start": new_config.update_window_start.isoformat(),
         "update_window_end": new_config.update_window_end.isoformat(),
-        "exceptions": [e.model_dump() for e in new_config.exceptions],
+        "exceptions": [e.model_dump(mode="json", exclude_none=True) for e in new_config.exceptions],
         "version": new_config.version,
     }

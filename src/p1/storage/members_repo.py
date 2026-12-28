@@ -12,9 +12,8 @@ wording, now true of this lookup too.
 
 KNOWN_NAMES_PATH backstops resolve_display_name() for the real gap it
 cannot itself close: messages_repo.py's _ensure_member_exists registers
-a never-before-seen author_id with itself as a placeholder
-display_name, because Graph's delta payload never carries a real name
-and ChannelMember.Read.All (the permission that would let this system
+an author_id whose message carried no name with itself as a placeholder
+display_name, and ChannelMember.Read.All (the permission that would let this system
 resolve one itself) is not yet granted. config/known_member_names.yaml
 is the versioned-config answer to that gap: a human-confirmed mapping,
 checked into git, applied by apply_known_names() to any member row

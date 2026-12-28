@@ -15,6 +15,8 @@ from pathlib import Path
 from p1.adapters.teams_reader import TeamsMessage
 from p1.storage.db import DEFAULT_DB_PATH, get_connection
 
+MAX_NAME = 200
+
 
 class MessageStore:
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH):
@@ -26,7 +28,7 @@ class MessageStore:
         conn = get_connection(self._db_path)
         try:
             for message in messages:
-                self._ensure_member_exists(conn, message.author_id)
+                self._ensure_member_exists(conn, message.author_id, message.author_name)
                 conn.execute(
                     """
                     INSERT INTO messages (
@@ -107,7 +109,7 @@ class MessageStore:
         return [row["id"] for row in rows]
 
     @staticmethod
-    def _ensure_member_exists(conn, author_id: str | None) -> None:
+    def _ensure_member_exists(conn, author_id: str | None, author_name: str | None = None) -> None:
         """messages.author_id is a foreign key into members(id)
         (PRAGMA foreign_keys = ON, see p1.storage.db) -- so ingesting a
         real message from anyone not already known to this database
@@ -128,26 +130,16 @@ class MessageStore:
         messages actually pass through (mock, Graph, or fixtures
         alike), means no caller needs to pre-seed anything, ever again,
         regardless of which TeamsReader produced the message.
-        `TeamsMessage` doesn't carry a display name (Graph's own delta
-        message payload only ever gives a sender's id reliably -- see
-        GraphTeamsReader._parse_message), so a never-before-seen
-        author_id is registered using itself as a placeholder
-        display_name, exactly matching the fallback every existing
-        fixture-seeding call site above already used
-        (`INSERT OR IGNORE INTO members (id, display_name) VALUES (?, ?)`
-        with author_id passed for both) -- this generalizes that same,
-        already-proven pattern rather than inventing a new one.
-        A real display name can be filled in later (e.g. once CHN-01's
-        list_channel_members() -- already written, just never wired
-        into ingestion -- is actually called) without this path ever
-        needing to change: INSERT OR IGNORE never overwrites a row a
-        richer sync already populated."""
+        A new author is stored under the name Teams sent with the message, or under the id when none came.
+        A name takes the place of that id placeholder only: one a member list or a person set is kept."""
         if author_id is None:
             return
-        conn.execute(
-            "INSERT OR IGNORE INTO members (id, display_name) VALUES (?, ?)",
-            (author_id, author_id),
-        )
+        name = (author_name or "").strip()[:MAX_NAME] or author_id
+        conn.execute("INSERT OR IGNORE INTO members (id, display_name) VALUES (?, ?)", (author_id, name))
+        if name != author_id:
+            conn.execute(
+                "UPDATE members SET display_name = ? WHERE id = ? AND display_name = ?", (name, author_id, author_id)
+            )
 
 
 def _normalize(body: str) -> str:

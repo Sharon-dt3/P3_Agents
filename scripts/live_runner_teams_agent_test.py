@@ -220,12 +220,14 @@ def _ingest_and_classify(*, tenant_id: str, client_id: str, team_id: str, gatewa
         access_token = get_access_token(
             tenant_id=tenant_id, client_id=client_id, allow_interactive=False,
         )
-        config = ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=db_path)
-        raw_reader = GraphTeamsReader(access_token=access_token, team_id=team_id)
+        store = ChannelConfigStore()
+        config = store.get_effective_config(CHANNEL_ID, db_path=db_path)
+        raw_reader = GraphTeamsReader(access_token=access_token, team_id=store.team_id_for(CHANNEL_ID, team_id))
+        since = store.history_start_for(CHANNEL_ID)
         reader = ScopedTeamsReader(raw_reader, allowlisted_channel_ids=[CHANNEL_ID], db_path=db_path)
         sync_state = SyncStateStore(db_path)
         message_store = MessageStore(db_path)
-        result = sync_channel(reader, CHANNEL_ID, sync_state, message_store)
+        result = sync_channel(reader, CHANNEL_ID, sync_state, message_store, since=since)
         note = " (resynced from scratch)" if result.resynced else ""
         _log(f"[ingest] {result.messages_ingested} new message(s){note}")
 
@@ -240,10 +242,11 @@ def _ingest_and_classify(*, tenant_id: str, client_id: str, team_id: str, gatewa
         # DECISION_LOG.md's thread-replies-ingestion entry). Safe and
         # idempotent every tick -- MessageStore.upsert_messages() is an
         # upsert, not an insert.
-        root_ids = message_store.list_root_message_ids(CHANNEL_ID)
+        # Threads started before history_start are not stored, but their new replies are.
+        root_ids = message_store.list_root_message_ids(CHANNEL_ID) + sync_state.list_old_root_ids(CHANNEL_ID)
         for root_id in root_ids:
             reader.note_known_message(root_id, CHANNEL_ID)
-        reply_count = sync_channel_replies(reader, CHANNEL_ID, root_ids, message_store)
+        reply_count = sync_channel_replies(reader, CHANNEL_ID, root_ids, message_store, since=since)
         _log(f"[ingest] {reply_count} reply message(s) synced across {len(root_ids)} thread(s)")
 
         _member_names.refresh(reader, CHANNEL_ID, db_path, _log)

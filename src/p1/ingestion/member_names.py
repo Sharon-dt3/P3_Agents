@@ -1,7 +1,7 @@
 """Real names for the digest's lines, refreshed on every ingest tick.
 
-Graph's message feed carries no display name, so a person first seen in a message is stored under
-their id until a name is found. Two sources, in this order:
+A message usually carries its author's name, which is stored as it is read (p1.storage.messages_repo). Two more
+sources cover the people it does not, in this order:
 
 - the channel's Graph member list, when the app has ChannelMember.Read.All (Graph is the source of
   truth for a name, so it overwrites a placeholder or an older name);

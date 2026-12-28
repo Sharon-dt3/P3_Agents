@@ -9,6 +9,7 @@ by clearing it and resyncing that channel from scratch.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import date, timedelta
 
 from pydantic import BaseModel
 
@@ -32,14 +33,18 @@ def sync_channel(
     channel_id: str,
     sync_state: SyncStateStore,
     message_store: MessageStore,
+    *,
+    since: str | None = None,
 ) -> ChannelSyncResult:
+    """since (the channel's history_start, an ISO date): messages posted before it are never stored. The ids of the
+    threads started in the OLD_THREAD_WINDOW_DAYS before it are remembered, so their new replies are still read."""
     token = sync_state.get_delta_token(channel_id)
     try:
-        count = _drain_pages(reader, channel_id, token, sync_state, message_store)
+        count = _drain_pages(reader, channel_id, token, sync_state, message_store, since)
         return ChannelSyncResult(channel_id=channel_id, messages_ingested=count)
     except DeltaTokenExpiredError:
         sync_state.clear_delta_token(channel_id)
-        count = _drain_pages(reader, channel_id, None, sync_state, message_store)
+        count = _drain_pages(reader, channel_id, None, sync_state, message_store, since)
         return ChannelSyncResult(channel_id=channel_id, messages_ingested=count, resynced=True)
 
 
@@ -78,6 +83,8 @@ def sync_channel_replies(
     channel_id: str,
     root_message_ids: Iterable[str],
     message_store: MessageStore,
+    *,
+    since: str | None = None,
 ) -> int:
     """Fetches and upserts thread replies for a given set of root
     message ids. Exists because Graph's own /messages/delta endpoint
@@ -109,10 +116,12 @@ def sync_channel_replies(
     across ticks; channel_id itself is not otherwise used, since
     list_replies() takes only a message_id, but is kept as an explicit
     parameter to mirror sync_channel()'s own signature and because a
-    future caller may want it for logging."""
+    future caller may want it for logging.
+
+    since (the channel's history_start): replies posted before it are skipped, as sync_channel() skips messages."""
     count = 0
     for root_id in root_message_ids:
-        replies = reader.list_replies(root_id)
+        replies = [r for r in reader.list_replies(root_id) if since is None or r.posted_at >= since]
         message_store.upsert_messages(replies)
         count += len(replies)
     return count
@@ -124,6 +133,7 @@ def _drain_pages(
     token: str | None,
     sync_state: SyncStateStore,
     message_store: MessageStore,
+    since: str | None = None,
 ) -> int:
     count = 0
     last_good_token = token  # the most recent position we know Graph will actually accept
@@ -141,11 +151,26 @@ def _drain_pages(
             # (last_good_token, possibly None), not the rejected link.
             sync_state.save_delta_token(channel_id, last_good_token)
             return count
-        message_store.upsert_messages(page.messages)
-        count += len(page.messages)
+        # posted_at is ISO 8601 UTC, so comparing the text with the date is enough.
+        messages = [m for m in page.messages if since is None or m.posted_at >= since]
+        if since is not None:
+            sync_state.remember_old_roots(channel_id, [
+                (m.id, m.posted_at) for m in page.messages
+                if m.thread_root_id is None and _old_window_start(since) <= m.posted_at < since
+            ])
+        message_store.upsert_messages(messages)
+        count += len(messages)
         last_good_token = token
         token = page.delta_token
         if not page.has_more:
             break
     sync_state.save_delta_token(channel_id, token)
     return count
+
+
+# How long before history_start a thread can have started and still have its new replies read.
+OLD_THREAD_WINDOW_DAYS = 14
+
+
+def _old_window_start(since: str) -> str:
+    return (date.fromisoformat(since[:10]) - timedelta(days=OLD_THREAD_WINDOW_DAYS)).isoformat()

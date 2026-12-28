@@ -68,7 +68,7 @@ from pathlib import Path
 from p1.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
 from p1.approval.write_guard import HELD_BY_KILL_SWITCH, KillSwitchPressedError, WriteRefusedError, guarded_send
 from p1.config.calendar import is_working_day
-from p1.config.schema import ChannelConfig
+from p1.config.schema import NOBODY_YET, ChannelConfig
 from p1.nudges.shared_cap import SharedCapUnavailableError, shared_cap_from_environment
 from p1.participation.ledger import (
     EXCLUDED,
@@ -179,7 +179,7 @@ def run_nudge_job(
     )
     eligible = _eligible_non_responders(records)
 
-    excepted = {e.member_id for e in config.exceptions}
+    excepted = config.excepted_ids_on(resolved_day)
     results: list[NudgeResult] = []
     for record in sorted(eligible, key=lambda r: r.member_id):
         # The real, always-executed exceptions check -- independent of
@@ -188,6 +188,8 @@ def run_nudge_job(
         # but this job does not take that on faith: every candidate is
         # checked against config.exceptions directly, right here, before
         # a proposal could ever exist for them. See DECISION_LOG.md.
+        if record.member_id == NOBODY_YET:
+            continue  # the stand-in of a channel whose people are not known yet: there is no one to nudge
         if record.member_id in excepted:
             results.append(
                 NudgeResult(channel_id, record.member_id, date_str, EXCLUDED_STATUS, "member is on the exceptions list")

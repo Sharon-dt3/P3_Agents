@@ -216,7 +216,7 @@ def member_participation(
     week_start, week_end = week_bounds(week_end)
     working_days = working_days_in_range(week_start, week_end, config)
     working_days_set = set(working_days)
-    excepted = {e.member_id for e in config.exceptions}
+    excepted = config.excepted_ids_on(week_start)  # excused for any part of this week
 
     rows = _roster_labeled_rows(channel_id, config, db_path)
     contributed_by_member: dict[str, set] = {m: set() for m in config.roster if m not in excepted}
@@ -425,7 +425,8 @@ def gather_weekly_facts(
     roster = set(config.roster)
     excluded_members = tuple(
         sorted(
-            (ExcludedMember(member_id=e.member_id, reason=e.reason) for e in config.exceptions if e.member_id in roster),
+            (ExcludedMember(member_id=e.member_id, reason=e.reason) for e in config.exceptions
+             if e.member_id in roster and e.applies_on(week_start)),
             key=lambda e: e.member_id,
         )
     )

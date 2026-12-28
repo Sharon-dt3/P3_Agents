@@ -9,7 +9,10 @@ Usage:
     uv run python scripts/channel_config_cli.py --db-path data/p1_live.db save <channel_id> \\
         --updated-by <who> --changes '{"version": 2, "roster": ["..."]}'
 
-`show` prints the settings. `save` prints whether it saved, in a sentence, and the settings as they are
+    uv run python scripts/channel_config_cli.py --db-path instances/<id>/p1.db members <channel_id> \\
+        --updated-by <who> --people '[{"id": "...", "name": "..."}]'
+
+`show` prints the settings. `members` sets who is on the roster, with their names. `save` prints whether it saved, in a sentence, and the settings as they are
 after. Exit 0 when it did what was asked (or there was nothing to change), 1 when it refused.
 """
 
@@ -56,6 +59,22 @@ def cmd_save(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_members(args: argparse.Namespace) -> int:
+    try:
+        people = json.loads(args.people)
+        said, settings = channel_settings.set_people(
+            args.channel_id, people, updated_by=args.updated_by, db_path=args.db_path
+        )
+    except json.JSONDecodeError:
+        _say(ok=False, said="The list of people was not understood.")
+        return 1
+    except channel_settings.SettingsRefused as refused:
+        _say(ok=False, said=str(refused))
+        return 1
+    _say(ok=True, said=said, settings=settings)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db-path", default=str(DEFAULT_DB_PATH), help=f"default: {DEFAULT_DB_PATH}")
@@ -70,6 +89,12 @@ def main() -> int:
     save.add_argument("--updated-by", required=True, help="who made the change, for the audit row")
     save.add_argument("--changes", required=True, help="JSON: version, then any of the settings to change")
     save.set_defaults(func=cmd_save)
+
+    members = sub.add_parser("members", help="Set who is on the roster, by id and name")
+    members.add_argument("channel_id")
+    members.add_argument("--updated-by", required=True, help="who made the change, for the audit row")
+    members.add_argument("--people", required=True, help='JSON: [{"id": "...", "name": "..."}]')
+    members.set_defaults(func=cmd_members)
 
     args = parser.parse_args()
     return args.func(args)

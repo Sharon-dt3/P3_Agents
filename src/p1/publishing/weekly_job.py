@@ -51,13 +51,14 @@ from p1.config.schema import ChannelConfig
 from p1.prompts import PromptRegistry
 from p1.publishing.daily_job import (
     ALREADY_PUBLISHED,
-    AUTO_APPROVE_APPROVER_ID,
     AWAITING_APPROVAL,
     PUBLISHED,
     REJECTED_STATUS,
     SKIPPED_NON_WORKING_DAY,
+    SYSTEM_APPROVERS,
     JobResult,
     _now_iso,
+    publish_approver,
 )
 from p1.reporting.weekly_summary import generate_and_persist_weekly_rollup
 from p1.storage.db import DEFAULT_DB_PATH
@@ -119,14 +120,14 @@ def run_weekly_rollup_job(
             source_refs=source_refs,
             idempotency_key=publish_key,
         )
-        if not is_first_publish_ever:
-            proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+        if approver := publish_approver(is_first_publish_ever):
+            proposal = proposal_store.approve(proposal.id, approver_id=approver)
     elif proposal.status == PENDING:
         proposal = proposal_store.refresh_payload(proposal.id, payload=publish_payload, source_refs=source_refs)
-    elif proposal.status == APPROVED and proposal.approver_id == AUTO_APPROVE_APPROVER_ID:
+    elif proposal.status == APPROVED and proposal.approver_id in SYSTEM_APPROVERS:
         proposal = proposal_store.refresh_payload(
             proposal.id, payload=publish_payload, source_refs=source_refs,
-            also_if_approved_by=AUTO_APPROVE_APPROVER_ID,
+            also_if_approved_by=proposal.approver_id,
         )
 
     def send_fn():

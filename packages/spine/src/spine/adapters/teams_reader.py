@@ -61,6 +61,7 @@ class TeamsMessage(BaseModel):
     id: str
     channel_id: str
     author_id: str | None = None
+    author_name: str | None = None  # as Teams sent it with the message
     thread_root_id: str | None = None  # None if this is the root message
     posted_at: str  # ISO 8601, original post time -- never overwritten on edit
     edited_at: str | None = None

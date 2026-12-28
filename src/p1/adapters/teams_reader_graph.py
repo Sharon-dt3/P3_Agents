@@ -63,12 +63,18 @@ class GraphTeamsReader(TeamsReader):
         ]
 
     def list_channel_members(self, channel_id: str) -> list[TeamsMember]:
-        resp = self._get_with_retry(f"/teams/{self._team_id}/channels/{channel_id}/members")
-        resp.raise_for_status()
-        return [
-            TeamsMember(id=item.get("userId", item.get("id")), display_name=item.get("displayName", ""))
-            for item in resp.json().get("value", [])
-        ]
+        url = f"/teams/{self._team_id}/channels/{channel_id}/members"
+        members: list[TeamsMember] = []
+        while url:  # Graph hands a large channel's members over a page at a time
+            resp = self._get_with_retry(url)
+            resp.raise_for_status()
+            data = resp.json()
+            members += [
+                TeamsMember(id=item.get("userId", item.get("id")), display_name=item.get("displayName", ""))
+                for item in data.get("value", [])
+            ]
+            url = data.get("@odata.nextLink")
+        return members
 
     def list_messages(
         self,
@@ -184,6 +190,7 @@ class GraphTeamsReader(TeamsReader):
             id=item["id"],
             channel_id=channel_id,
             author_id=from_user.get("id"),
+            author_name=from_user.get("displayName"),
             thread_root_id=item.get("replyToId"),
             posted_at=item.get("createdDateTime", ""),
             edited_at=item.get("lastEditedDateTime"),

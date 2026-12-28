@@ -6484,3 +6484,32 @@ Step 9 of the plan starts with a coordinator in DEB (`deb coordinate`): limits a
 ## 2026-12-21 (evening): the Worklog reminder agent, observe-only
 
 Step 9 of the plan, third part. The live Worklog project is a Jira activity report for the whole organisation (no people list, and at DT3 most work shows as ticket changes, very little as logged time), so "remind everyone with no time recorded" would be noise. `worklog.reminder_agent` asks a model, for each person who was active in Jira on a day and recorded less than a full day, whether they really need a reminder: facts are computed in code (that day's changes, comments and issue keys; the pattern over the last 10 working days; whether a reminder was judged due in the last two days) and shown to the model with a person KEY (a short hash of the name, the same one DEB's coordinator uses), never a name, and never a ticket title or comment text. Code keeps a "remind" only with cited evidence that checks out, enough confidence, real activity, a computed shortfall, and no reminder judged due in the last two days; otherwise it becomes "wait" with the reason. Each person-day is judged once. Written to `reminder_judgements` (migration 0010). It runs 20 minutes after the daily report, only when `WORKLOG_REMINDER_AGENT=1`, and cannot send: its modules import nothing that can (a test checks). Sending would need a way from a Jira person to a Teams member, which the live project does not have; that is a later step. The small calendar rules the worker shares moved to `worklog/runner_calendar.py` so the new job does not import the runner. Tests: `tests/worklog/test_reminder_agent.py`.
+
+## 2026-12-26: an escalation repeats every three more missed working days
+
+Asked by the operator. It was once per unbroken run of missed days, so a long silence was raised once and a rejected escalation never again. Now a run is escalated at the threshold (`escalation_threshold_days`) and again each time that many more working days are missed, counted from when the last one was raised or sent, whether it was sent or rejected. One waiting for approval is not duplicated. Which run an escalation belongs to is judged by its date, not the run's start date, which moves once a run is longer than the 120-day lookback and would have escalated daily. **Takes effect** when a runner is next restarted. Tests: `tests/unit/test_escalation_job.py`.
+
+## 2026-12-27: people are named from their messages, and a channel can be given its members
+
+Checked on the live channels (counts only): all 193 messages written by people carried the author's display name, on
+both the list and the delta feed. The code assumed none did and stored the id, so a new channel showed ids for anyone
+not in `config/known_member_names.yaml`. The name that comes with a message is now stored; it replaces only the id
+placeholder, never a name a member list or a person set. A running agent does this after its next restart.
+
+People who have never posted have no message to take a name from. `channel_config_cli.py members` sets the roster
+from a list of ids and names (DEB runs it when a channel is added with its members given). That roster is a person's,
+so the channel's member list does not replace it.
+
+## 2026-12-27: a channel's own Team, a start date, and leave that ends (taken from the production line)
+
+Three things the DigitalT3 `production` branch has and this one did not, brought over in the same shape:
+
+- `team_id` in a channel's file: the Team it is in, else `GRAPH_TEAM_ID`. The runners read with it, and a channel post
+  carries it as `team_id`. **The Power Automate flow must use it** (its Team field), else it posts in its own Team.
+  It is sent only for a channel that has one, so what is sent for the other channels is unchanged.
+- `history_start` in a channel's file: messages posted before it are never stored or classified. New replies to
+  threads started in the 14 days before it are still read (migration 0011 keeps those threads' ids only).
+- `until` on an exception: the last day it applies. Without one it applies until removed, as before. Settings and
+  records without an end date have the same shape as before.
+
+The first two are kept in the file only, as in production: they are not edited on the Channels page.

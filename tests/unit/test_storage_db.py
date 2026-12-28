@@ -41,5 +41,6 @@ def test_run_migrations_is_idempotent(tmp_path):
         "0008_blocker_judgements.sql",
         "0009_blocker_agent_sends.sql",
         "0010_reminder_judgements.sql",
+        "0011_old_thread_roots.sql",
     ]
     assert second_run == []

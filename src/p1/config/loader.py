@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import yaml
@@ -44,6 +45,7 @@ from p1.config.schema import ChannelConfig, ExceptionEntry
 from p1.storage.db import DEFAULT_DB_PATH, get_connection
 
 DEFAULT_CONFIG_DIR = Path("config/channels")
+CONFIG_DIR_ENV = "P1_CHANNELS_DIR"  # an instance's own channel file is kept in its own folder (p1.channel_instance)
 
 # The fields update_channel_config() lets a channel owner change without
 # a deploy. sync_to_db() only seeds these; it never overwrites a live
@@ -51,9 +53,14 @@ DEFAULT_CONFIG_DIR = Path("config/channels")
 OWNER_EDITABLE_FIELDS = ("roster", "update_window_start", "update_window_end", "exceptions")
 
 
+def _stored(exceptions: list[ExceptionEntry]) -> list[dict]:
+    """The exceptions as they are written: an end date as text, and no `until` key for one without an end."""
+    return [e.model_dump(mode="json", exclude_none=True) for e in exceptions]
+
+
 class ChannelConfigStore:
-    def __init__(self, config_dir: str | Path = DEFAULT_CONFIG_DIR):
-        self.config_dir = Path(config_dir)
+    def __init__(self, config_dir: str | Path | None = None):
+        self.config_dir = Path(config_dir or os.environ.get(CONFIG_DIR_ENV) or DEFAULT_CONFIG_DIR)
 
     def list_configured_channels(self) -> list[ChannelConfig]:
         """Load every channel config file, in filename order. An invalid
@@ -72,6 +79,20 @@ class ChannelConfigStore:
             if config.channel_id == channel_id:
                 return config
         raise KeyError(f"No configuration found for channel_id={channel_id!r}")
+
+    def team_id_for(self, channel_id: str, default_team_id: str | None = None) -> str | None:
+        """The Team a channel is in: its file's `team_id`, else default_team_id (GRAPH_TEAM_ID)."""
+        for config in self.list_configured_channels():
+            if config.channel_id == channel_id:
+                return config.team_id or default_team_id
+        return default_team_id
+
+    def history_start_for(self, channel_id: str) -> str | None:
+        """The channel file's `history_start` as an ISO date, or None when the channel is read from its beginning."""
+        for config in self.list_configured_channels():
+            if config.channel_id == channel_id:
+                return config.history_start.isoformat() if config.history_start else None
+        return None
 
     def version(self) -> str:
         """A fingerprint of the whole store's current content, for cheap
@@ -179,8 +200,8 @@ class ChannelConfigStore:
                 e if isinstance(e, ExceptionEntry) else ExceptionEntry.model_validate(e) for e in exceptions
             ]
             changes["exceptions"] = {
-                "old": [e.model_dump() for e in current.exceptions],
-                "new": [e.model_dump() for e in normalized],
+                "old": _stored(current.exceptions),
+                "new": _stored(normalized),
             }
             updates["exceptions"] = normalized
 
@@ -203,7 +224,7 @@ class ChannelConfigStore:
                     json.dumps(new_config.roster),
                     new_config.update_window_start.isoformat(),
                     new_config.update_window_end.isoformat(),
-                    json.dumps([e.model_dump() for e in new_config.exceptions]),
+                    json.dumps(_stored(new_config.exceptions)),
                     new_config.version,
                     channel_id,
                 ),
@@ -271,7 +292,7 @@ class ChannelConfigStore:
                     "nudge_cap_per_day": config.nudge_cap_per_day,
                     "escalation_threshold_days": config.escalation_threshold_days,
                     "channel_owner_id": config.channel_owner_id,
-                    "exceptions": json.dumps([e.model_dump() for e in config.exceptions]),
+                    "exceptions": json.dumps(_stored(config.exceptions)),
                     "version": config.version,
                 }
                 columns = ", ".join(values)
