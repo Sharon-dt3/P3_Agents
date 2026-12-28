@@ -415,6 +415,18 @@ def _record_start(kind: str, config, day: date | None = None) -> None:
         _RUN_LOG.start(kind, config, day=day)
 
 
+def _retry_began(kind: str, config) -> None:
+    """The catch-up is about to try today's run of this kind. Never raises (p1.run_log)."""
+    if _RUN_LOG is not None and config is not None:
+        _RUN_LOG.retry_began(kind, config)
+
+
+def _retry_ended(kind: str, config, failure: BaseException | None) -> None:
+    """How that try ended: a send that failed is recorded as a failed run, not left looking unfinished."""
+    if _RUN_LOG is not None and config is not None:
+        _RUN_LOG.retry_ended(kind, config, failure=failure)
+
+
 # The argument by which each scheduled job is told the day it is for.
 _DAY_ARGUMENT = {"digest": "day", "weekly": "week_end"}
 
@@ -456,10 +468,10 @@ def _catch_up(**kwargs) -> None:
     with _publishing_lock:
         try:
             for kind, result in run_missed_publishing(
-                **kwargs, before=_PRE_PUBLISH_REFRESH, started=lambda kind: _record_start(kind, kwargs.get("config"))
+                **kwargs, before=_PRE_PUBLISH_REFRESH, started=lambda kind: _retry_began(kind, kwargs.get("config")),
+                ended=lambda kind, failure: _retry_ended(kind, kwargs.get("config"), failure),
             ):
                 _log(f"[catch-up] {kind} {result.date}: {result.status} -- {result.detail}")
-                _record_run(kind, kwargs.get("config"))
         except Exception as exc:  # noqa: BLE001
             _log(f"[catch-up] FAILED, will retry next tick -- {type(exc).__name__}: {exc}")
 

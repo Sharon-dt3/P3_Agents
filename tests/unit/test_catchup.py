@@ -255,3 +255,16 @@ def test_if_before_fails_started_is_not_told_either(db_path):
         run_missed_publishing(_config(), None, None, db_path=db_path, now=at(THURSDAY, 20, 0),
                               daily_job=lambda **kw: _result(), before=down, started=told.append)
     assert told == []
+
+
+def test_ended_is_told_how_each_job_ended_and_a_failure_still_propagates(db_path):
+    told = []
+
+    def no_send(**kw):
+        raise ConnectionError("Teams did not take it")
+
+    with pytest.raises(ConnectionError):
+        run_missed_publishing(_config(), None, None, db_path=db_path, now=at(FRIDAY, 20, 0),
+                              daily_job=lambda **kw: _result(), weekly_job=no_send,
+                              ended=lambda kind, failure: told.append((kind, type(failure).__name__)))
+    assert told == [("digest", "NoneType"), ("weekly", "ConnectionError")]

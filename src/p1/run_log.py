@@ -114,6 +114,32 @@ class RunLog:
         statement = f"INSERT OR REPLACE INTO {self._starts} (job_id, scheduled_for, started_at) VALUES (?, ?, ?)"
         self._write(job, "start", statement, (job, due.isoformat(), began))
 
+    def has_failed(self, kind: str, config: ChannelConfig, *, now: datetime | None = None) -> bool:
+        """Whether today's run of this kind is on record as failed. False when that cannot be read."""
+        job, due = _slot(kind, config, now or datetime.now(timezone.utc))
+        try:
+            with closing(sqlite3.connect(self._db)) as conn:
+                query = f"SELECT 1 FROM {self._failed} WHERE job_id = ? AND scheduled_for = ?"
+                return conn.execute(query, (job, due.isoformat())).fetchone() is not None
+        except (sqlite3.Error, OSError) as error:
+            self._say(f"[run-log] the {job} run could not be read -- {type(error).__name__}: {error}")
+            return False
+
+    def retry_began(self, kind: str, config: ChannelConfig, *, now: datetime | None = None) -> None:
+        """A catch-up is about to try today's run. After a failure the start is left as it was, so that
+        however often it is tried and fails, DEB holds one failed run and not one for each try."""
+        if not self.has_failed(kind, config, now=now):
+            self.start(kind, config, now=now)
+
+    def retry_ended(
+        self, kind: str, config: ChannelConfig, *, failure: BaseException | None = None, now: datetime | None = None
+    ) -> None:
+        """How the catch-up's try ended. A success after a failure gets its own start, so that the failure
+        stays on DEB's record, shown as made up."""
+        if failure is None and self.has_failed(kind, config, now=now):
+            self.start(kind, config, now=now)
+        self.record(kind, config, failure=failure, now=now)
+
     def _write(self, job: str, what: str, statement: str, values: tuple) -> None:
         try:
             with closing(sqlite3.connect(self._db)) as conn:

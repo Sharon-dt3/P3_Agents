@@ -65,6 +65,22 @@ def boom(**_):
     raise RuntimeError("Ollama request failed: timed out")
 
 
+def catch_up_of(job):
+    """Stands in for run_missed_publishing with an overdue digest, telling the runner what it does."""
+
+    def run(*, started, ended, **_):
+        started("digest")
+        try:
+            result = job()
+        except Exception as exc:
+            ended("digest", exc)
+            raise
+        ended("digest", None)
+        return [("digest", result)]
+
+    return run
+
+
 def test_a_digest_that_ran_leaves_one_finished_row_for_its_slot(stand):
     stand.runner._run_with_retries("digest", ok, {"config": make_config()})
 
@@ -105,7 +121,7 @@ def test_a_job_that_fails_and_then_succeeds_on_a_retry_is_not_recorded_as_failed
 
 
 def test_a_catch_up_that_sends_the_missed_digest_settles_its_slot(stand, monkeypatch):
-    monkeypatch.setattr(stand.runner, "run_missed_publishing", lambda **kw: [("digest", ok())])
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", catch_up_of(ok))
 
     stand.runner._catch_up(config=make_config())
 
@@ -120,12 +136,36 @@ def test_a_catch_up_with_nothing_overdue_records_nothing(stand, monkeypatch):
     assert rows(stand, "runs") == []
 
 
-def test_a_catch_up_that_fails_records_nothing_because_it_tries_again_in_five_minutes(stand, monkeypatch):
+def test_a_catch_up_that_fails_before_any_job_starts_records_nothing(stand, monkeypatch):
     monkeypatch.setattr(stand.runner, "run_missed_publishing", boom)
 
     stand.runner._catch_up(config=make_config())
 
     assert rows(stand, "runs") == [] and rows(stand, "run_errors") == []
+
+
+def test_a_late_digest_that_will_not_send_is_one_failed_run_however_often_it_is_tried(stand, monkeypatch):
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", catch_up_of(boom))
+
+    stand.runner._catch_up(config=make_config())
+    (first_start,), (first_error,) = rows(stand, "run_starts"), rows(stand, "run_errors")
+    assert first_error[0] == "daily-digest" and "timed out" in first_error[2]
+    stand.runner._catch_up(config=make_config())
+
+    assert rows(stand, "run_starts") == [first_start]  # the same start, so DEB sees the same run
+    assert len(rows(stand, "run_errors")) == 1 and rows(stand, "runs") == []
+
+
+def test_a_late_digest_that_sends_after_failing_starts_afresh_so_the_failure_stays_on_record(stand, monkeypatch):
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", catch_up_of(boom))
+    stand.runner._catch_up(config=make_config())
+    (failed_start,) = rows(stand, "run_starts")
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", catch_up_of(ok))
+
+    stand.runner._catch_up(config=make_config())
+
+    (start,), (done,) = rows(stand, "run_starts"), rows(stand, "runs")
+    assert failed_start[2] < start[2] <= done[2]
 
 
 class _Store:
@@ -249,10 +289,11 @@ def test_the_weekly_roll_up_is_started_under_its_own_name(stand):
 
 
 def test_a_catch_up_notes_its_start_just_before_the_digest_it_sends(stand, monkeypatch):
-    def overdue(*, started, **_):
+    def overdue(*, started, ended, **_):
         assert rows(stand, "run_starts") == []
         started("digest")
         assert len(rows(stand, "run_starts")) == 1 and rows(stand, "runs") == []
+        ended("digest", None)
         return [("digest", ok())]
 
     monkeypatch.setattr(stand.runner, "run_missed_publishing", overdue)
@@ -291,11 +332,7 @@ def test_a_digest_made_up_after_a_failed_one_begins_again_after_the_failure(stan
     [(_n, _d, first)] = rows(stand, "run_starts")
     [(_n, _d, _detail, failed_at)] = rows(stand, "run_errors")
 
-    def overdue(*, started, **_):
-        started("digest")
-        return [("digest", ok())]
-
-    monkeypatch.setattr(stand.runner, "run_missed_publishing", overdue)
+    monkeypatch.setattr(stand.runner, "run_missed_publishing", catch_up_of(ok))
     stand.runner._catch_up(config=make_config())
 
     [(_n, _d, second)] = rows(stand, "run_starts")
