@@ -56,7 +56,7 @@ V2 does the same job as P1 (say what people did) but reads **Jira** instead of c
 |---|---|
 | Default (`require_approval` left out) | The report waits for a person. Approved reports go to a local shadow file (`data/logs/worklog_shadow.log`) unless Teams is chosen with `--publisher teams`. |
 | `require_approval: false` under `publish:` (**the live Jira activity report**) | Every report is approved automatically (the audit trail says `system:auto-approve`) and posted as soon as it is made, daily and weekly. The worker's `--check` prints `NO APPROVAL NEEDED`, and starting it with `--publisher teams` prints a WARNING naming the reports that post without approval. |
-| Either setting, a report made up more than 6 hours late, or a work-record report with unreadable records | Always waits for a person. |
+| Either setting, a work-record report with unreadable records | Always waits for a person. |
 
 **Where a person approves.** All three surfaces call the same code and write to the same audit trail:
 
@@ -77,7 +77,7 @@ Rules that apply on all three:
 
 * **Times** are in the project's timezone (`Asia/Colombo` for the live project), on its working days. Names must be exact (`Asia/Colombo`, not `Asia`); a wrong name gets a clear message with a suggestion.
 * **People in different timezones.** A project has one timezone and each person may have their own, so a person's records count toward their own local day. A team that spans timezones (for example Colombo, India and the USA) uses `report_for: previous_day`, and the settings refuse a report time earlier than anyone's day end. Leave and holidays are per person (`leave_dates`).
-* **After a stop,** the latest missed run of each job is made up, within a look-back (default 72 hours). Nothing before the first start is ever backfilled, and a run more than 6 hours late waits for a person even if the project allows auto-approval.
+* **After a stop,** the latest missed run of each job is made up, within a look-back (default 72 hours). Nothing before the first start is ever backfilled. A late run is approved by the same rules as one on time, so where the project posts without approval it posts by itself (decided 30 Dec 2026).
 * **One project cannot stop another.** A project with a missing secret or a bad template is listed as "CANNOT START" with its reason, and the rest run.
 * **A sleeping or restarted computer misses runs.** On 2026-10-23 the Friday reports were due while the Mac was asleep. They were made up on restart, waited for a person because they were more than 6 hours late, and were then approved by hand. The live services also do not restart by themselves after a reboot.
 

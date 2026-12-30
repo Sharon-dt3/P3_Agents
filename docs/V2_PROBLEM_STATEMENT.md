@@ -27,7 +27,7 @@ Channel summarisation only knows what people choose to write in a channel. It ca
 - A daily report (17:30, working days) and a weekly report (Friday 17:45) in Teams, for every project the Jira account can see.
 - Who changed what, how work moved between statuses, who has what assigned, and the effort logged by each person against the working day.
 - Links from every project, issue and count back to Jira.
-- Nothing is posted that cannot be checked: anything it could not read stops the report, and a run that is incomplete or more than six hours late waits for a person.
+- Nothing is posted that cannot be checked: anything it could not read stops the report, and a run that is incomplete waits for a person.
 
 ## What it cannot do
 

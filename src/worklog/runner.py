@@ -13,7 +13,7 @@ What keeps one project from harming another:
 Make-up rules, taken from how P2 does it so the two agents behave the same way:
   * only runs scheduled after the ledger was first created are made up, so installing this never backfills history;
   * only the latest missed run of each job, and only within the look-back (default 72 hours);
-  * a run more than six hours late is proposed for a person to approve and is never auto-approved, whatever the project allows;
+  * a late run is approved and posted by the same rules as one on time, so nothing waits for a person only because the machine was asleep;
   * a run that failed is not recorded as done, so the next start tries it again.
 
 Alerts (see worklog.alerts): a run that fails is remembered with its reason and announced at once; a run that is due and never happens is
@@ -54,7 +54,7 @@ DEFAULT_CATCH_UP_HOURS = 72
 HEALTH_CHECK_MINUTES = 10
 READINESS_START_DELAY = timedelta(seconds=30)  # a worker that starts with no recent readiness file writes one this long after it starts
 READINESS_GRACE_HOURS = 18  # asleep at the export time: it runs when the machine wakes, up to this late
-HOLD_AFTER_HOURS = 6
+SLEEP_GRACE_HOURS = 6  # the scheduler still fires a job this late by itself; the retry timer makes up anything later
 RETRY_MINUTES = 10  # how often a running worker looks for a report that is due and not done: it failed, or the machine slept through its time
 RETRY_GRACE = timedelta(minutes=5)  # a report this fresh is left to its own scheduled run, which may still be under way
 DONE_STATUSES = frozenset(
@@ -163,12 +163,12 @@ class Worker:
         text = config.daily_report_time if kind == DAILY else config.weekly_report_time
         return datetime.combine(day + timedelta(days=config.day_offset), _clock(text), tzinfo=ZoneInfo(config.timezone))
 
-    def execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool = True) -> JobResult:
+    def execute(self, project_id: str, kind: str, day: date) -> JobResult:
         """Run one job for one project and day, and record it as done if it was. Never raises for a project's own problems."""
         with self._one_at_a_time:
-            return self._execute(project_id, kind, day, allow_auto_approve=allow_auto_approve)
+            return self._execute(project_id, kind, day)
 
-    def _execute(self, project_id: str, kind: str, day: date, *, allow_auto_approve: bool) -> JobResult:
+    def _execute(self, project_id: str, kind: str, day: date) -> JobResult:
         runtime = self._runtimes[project_id]
         config = runtime.config
         self._ledger.begin(job_id(project_id, kind), self.scheduled_for(config, kind, day), self._now())
@@ -179,15 +179,11 @@ class Worker:
                 if config.report in (JIRA_ACTIVITY, TIMESHEET_ACTIVITY):
                     jobs = (activity_job.run_activity_daily, activity_job.run_activity_weekly) if config.report == JIRA_ACTIVITY else (timesheet_job.run_timesheet_daily, timesheet_job.run_timesheet_weekly)
                     run = jobs[0] if kind == DAILY else jobs[1]
-                    result = run(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve, now=self._now())
+                    result = run(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, now=self._now())
                 elif kind == DAILY:
-                    result = job.run_daily_report(
-                        config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve
-                    )
+                    result = job.run_daily_report(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path)
                 else:
-                    result = job.run_weekly_report(
-                        config, runtime.source, day, publisher=self._publisher, db_path=self._db_path, allow_auto_approve=allow_auto_approve
-                    )
+                    result = job.run_weekly_report(config, runtime.source, day, publisher=self._publisher, db_path=self._db_path)
             except Exception:
                 logger.exception("worklog %s %s for project %s raised", kind, day, project_id)
                 result = JobResult(project_id, day.isoformat(), job.FAILED, "an unexpected error stopped this run; nothing was posted (see the log)")
@@ -198,11 +194,11 @@ class Worker:
             self._alert_store.record_failure(job_id(project_id, kind), self.scheduled_for(config, kind, day), result.detail, self._now())
         return result
 
-    def fire(self, project_id: str, kind: str, *, allow_auto_approve: bool = True) -> JobResult:
+    def fire(self, project_id: str, kind: str) -> JobResult:
         """What the scheduler calls at the project's time: today in the project's own timezone."""
         config = self._runtimes[project_id].config
         today = self._now().astimezone(ZoneInfo(config.timezone)).date()
-        result = self.execute(project_id, kind, today - timedelta(days=config.day_offset), allow_auto_approve=allow_auto_approve)
+        result = self.execute(project_id, kind, today - timedelta(days=config.day_offset))
         if result.status == job.FAILED:
             self.check_health()  # a failure is announced now, not at the next scheduled check
         return result
@@ -221,17 +217,16 @@ class Worker:
             runtime = self._runtimes[project_id]
             for kind in (DAILY, WEEKLY):
                 waiting = self._waiting_until(runtime.config, kind, day, now) if runtime.source is not None else None
-                results.append((project_id, kind, self._cycle_result(project_id, kind, day, waiting, now)))
+                results.append((project_id, kind, self._cycle_result(project_id, kind, day, waiting)))
         return results
 
-    def _cycle_result(self, project_id: str, kind: str, day: date | None, waiting: str | None, now: datetime) -> JobResult:
+    def _cycle_result(self, project_id: str, kind: str, day: date | None, waiting: str | None) -> JobResult:
         config = self._runtimes[project_id].config
         if waiting is not None:
             return JobResult(project_id, (day or self._today(config)).isoformat(), job.NOT_DUE, waiting)
         if day is not None:
             return self.execute(project_id, kind, day)  # a day somebody chose is taken as asked
-        late_hours = (now - self.scheduled_for(config, kind, self._today(config))).total_seconds() / 3600
-        return self.fire(project_id, kind, allow_auto_approve=late_hours <= HOLD_AFTER_HOURS)  # as a catch-up holds a late report for a person
+        return self.fire(project_id, kind)
 
     def _today(self, config: ProjectConfig) -> date:
         """The day the scheduler is reporting on right now: today in the project's timezone, less its offset."""
@@ -278,8 +273,7 @@ class Worker:
         return sorted(out, key=lambda m: (m.scheduled_for, m.project_id, m.kind))
 
     def catch_up(self, now: datetime | None = None, *, grace: timedelta = timedelta(0)) -> list[tuple[MakeUp, JobResult]]:
-        """Make every report that is due and not done (see make_ups) and was due at least `grace` ago. One made more than HOLD_AFTER_HOURS late
-        waits for a person."""
+        """Make every report that is due and not done (see make_ups) and was due at least `grace` ago."""
         done = []
         for makeup in self.make_ups(now):
             if timedelta(hours=makeup.late_hours) < grace:
@@ -287,7 +281,7 @@ class Worker:
             with self._one_at_a_time:
                 if self._ledger.has_run(job_id(makeup.project_id, makeup.kind), makeup.scheduled_for):
                     continue  # its scheduled run finished while this one waited
-                result = self.execute(makeup.project_id, makeup.kind, makeup.day, allow_auto_approve=makeup.late_hours <= HOLD_AFTER_HOURS)
+                result = self.execute(makeup.project_id, makeup.kind, makeup.day)
             done.append((makeup, result))
         return done
 
@@ -363,7 +357,7 @@ class Worker:
         if retry_missed:
             scheduler.add_job(
                 self.retry_missed, "interval", minutes=RETRY_MINUTES, id="worklog_retry", coalesce=True, max_instances=1,
-                misfire_grace_time=HOLD_AFTER_HOURS * 3600,  # after a sleep it runs at once, not at the next interval
+                misfire_grace_time=SLEEP_GRACE_HOURS * 3600,  # after a sleep it runs at once, not at the next interval
             )
         if readiness is not None:
             self.add_readiness_export(scheduler, readiness)
@@ -379,7 +373,7 @@ class Worker:
         )
         now = self._now()
         if exporter.is_stale(now):
-            scheduler.add_job(exporter.export, "date", run_date=now + READINESS_START_DELAY, id="worklog_readiness_start", misfire_grace_time=HOLD_AFTER_HOURS * 3600)
+            scheduler.add_job(exporter.export, "date", run_date=now + READINESS_START_DELAY, id="worklog_readiness_start", misfire_grace_time=SLEEP_GRACE_HOURS * 3600)
 
     def describe(self) -> list[str]:
         return self.describe_runtimes(list(self._runtimes.values()))
@@ -404,7 +398,7 @@ class Worker:
             where = "the alert file only" if not c.alert_channel_id else f"the alert file and Teams channel {c.alert_channel_id} (when started with --publisher teams)"
             lines.append(f"  alerts go to {where}; a missed run is reported after {c.alert_after_minutes} minutes, a report nobody decides on after {c.approval_overdue_hours} hours")
             if not c.require_approval:
-                lines.append("  NO APPROVAL NEEDED: reports are posted as soon as they are made (one that is more than 6 hours late still waits for a person)")
+                lines.append("  NO APPROVAL NEEDED: reports are posted as soon as they are made (an incomplete one still waits for a person)")
             zones = sorted({p.timezone for p in c.people if p.timezone and p.timezone != c.timezone})
             if zones:
                 lines.append(f"  people also work in: {', '.join(zones)}")

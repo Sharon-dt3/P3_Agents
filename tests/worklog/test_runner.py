@@ -126,22 +126,7 @@ def test_a_failed_run_is_tried_again_at_the_next_start(db):
     assert len(w.make_ups()) == 1
 
 
-def test_a_run_more_than_six_hours_late_is_never_auto_approved(db, monkeypatch):
-    seen = []
-
-    def spy(config, source, day, **kwargs):
-        seen.append((day, kwargs["allow_auto_approve"]))
-        return job.JobResult(config.project_id, day.isoformat(), job.AWAITING_APPROVAL, "x")
-
-    monkeypatch.setattr(runner.job, "run_daily_report", spy)
-    w, _ = worker(db, [runtime()], armed=at(2026, 10, 14, 10), now=at(2026, 10, 15, 20))  # 2.5h late
-    w.catch_up()
-    w2, _ = worker(db, [runtime(project_id="b")], armed=at(2026, 10, 14, 10), now=at(2026, 10, 16, 8))  # 14.5h late
-    w2.catch_up()
-    assert seen == [(date(2026, 10, 15), True), (date(2026, 10, 15), False)]
-
-
-def test_a_late_make_up_waits_for_a_person_even_when_the_project_auto_approves(db):
+def test_a_late_make_up_is_posted_when_the_project_auto_approves(db):
     pub = RecordingPublisher()
     cfg = {"publish": {"target_channel_id": "c", "auto_approve_after_first": True}}
     rt = runtime(**cfg)
@@ -152,8 +137,8 @@ def test_a_late_make_up_waits_for_a_person_even_when_the_project_auto_approves(d
     assert len(pub.posts) == 1
     clock["now"] = at(2026, 10, 15, 8)  # Thursday morning: Wednesday's 17:30 run was missed, 14.5h late
     (result,) = [r for m, r in w.catch_up() if m.kind == DAILY]
-    assert result.status == job.AWAITING_APPROVAL
-    assert len(pub.posts) == 1
+    assert result.status == job.PUBLISHED
+    assert len(pub.posts) == 2
 
 
 def test_a_project_that_cannot_start_reports_why_and_posts_nothing(db):
@@ -290,11 +275,11 @@ def test_a_report_only_just_due_is_left_to_its_scheduled_run(db):
     assert len(w.retry_missed()) == 1
 
 
-def test_a_report_retried_more_than_six_hours_late_waits_for_a_person(db):
+def test_a_report_retried_more_than_six_hours_late_is_still_posted(db):
     w, _, publisher = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 23, 45))
 
-    assert [r.status for _, r in w.retry_missed()] == [job.AWAITING_APPROVAL]
-    assert publisher.posts == []
+    assert [r.status for _, r in w.retry_missed()] == [job.PUBLISHED]
+    assert len(publisher.posts) == 1
 
 
 def test_a_retry_that_blows_up_does_not_stop_the_next_one(db, monkeypatch, caplog):

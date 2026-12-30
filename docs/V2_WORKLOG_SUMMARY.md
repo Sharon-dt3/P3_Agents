@@ -173,7 +173,7 @@ the Teams channel, the alerts, and the approvals dashboard. It needs no people l
   (and at DT3 almost nobody logs time in Jira, so today most people show 0 logged). Apps are not counted as people.
 * **Approval and posting are as for any report by default:** it waits for a person on the dashboard, and is posted only after approval and only with `--publisher teams`.
 * **To publish with no approval at all,** put `require_approval: false` under `publish:`. Every report is then approved automatically (the audit trail says `system:auto-approve`) and posted as soon as it is made,
-  daily and weekly. Two things still wait for a person: a report made up more than 6 hours late after the worker was stopped, and a work-record report with unreadable records. The worker's `--check` prints
+  daily and weekly. One thing still waits for a person: a work-record report with unreadable records. A report made late, after a sleep or a stop, posts like one on time. The worker's `--check` prints
   `NO APPROVAL NEEDED`, and starting it with `--publisher teams` prints a WARNING naming the reports that post without approval. The re-read-at-approval step below does not apply, since there is no approval click.
 * **Approving re-reads Jira, so what goes out is the latest, and never a text you have not read.** On Approve the report is read again. If only the "read at" time changed, the
   fresh report is sent. If anything else changed (someone changed something since you opened it), **nothing is sent**: the waiting report is replaced by the fresh one and you approve it
