@@ -398,7 +398,7 @@ class Worker:
             where = "the alert file only" if not c.alert_channel_id else f"the alert file and Teams channel {c.alert_channel_id} (when started with --publisher teams)"
             lines.append(f"  alerts go to {where}; a missed run is reported after {c.alert_after_minutes} minutes, a report nobody decides on after {c.approval_overdue_hours} hours")
             if not c.require_approval:
-                lines.append("  NO APPROVAL NEEDED: reports are posted as soon as they are made (an incomplete one still waits for a person)")
+                lines.append("  NO APPROVAL NEEDED: reports are posted as soon as they are made (an incomplete one too, saying what could not be read)")
             zones = sorted({p.timezone for p in c.people if p.timezone and p.timezone != c.timezone})
             if zones:
                 lines.append(f"  people also work in: {', '.join(zones)}")

@@ -71,7 +71,7 @@ class ProjectConfig:
     excel_files: tuple[tuple[str, str], ...] = ()  # (workbook path, template path) pairs
     mock_entries: str | None = None  # a JSON file of records, for trying the agent with no real system
     require_task: bool = False  # the project expects every Excel row to name its ticket (the PBI column); the report says which rows do not
-    require_approval: bool = True  # false: every report is approved automatically and posted as soon as it is made (never for a report that is incomplete)
+    require_approval: bool = True  # false: every report is approved automatically and posted as soon as it is made (an incomplete one too: it says what could not be read)
     timesheets: TimesheetSettings | None = None  # where a timesheet activity report finds the timesheets
     report: str = WORK_RECORDS  # work_records: who recorded time, against the day. jira_activity: what happened in Jira (who changed what, progress, time logged)
     report_for: str = "same_day"  # same_day: the report at 17:30 is about today. previous_day: it runs after every timezone's day has ended and is about yesterday

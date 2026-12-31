@@ -4,7 +4,7 @@ A source that cannot be read is an error, never an empty list. An empty list wou
 recorded any time", which is a false statement about real people. The job reports the failure and posts nothing.
 
 A source that can be read but has parts it cannot use (a timesheet row with an unreadable date) returns those parts as
-problems next to the entries. The report lists them, says it is incomplete, and is not eligible for auto-approval.
+problems next to the entries. The report lists them, and says it is incomplete.
 """
 
 from __future__ import annotations

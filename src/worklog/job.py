@@ -58,7 +58,7 @@ class JobResult:
     status: str
     detail: str
     proposal_id: str | None = None
-    incomplete: bool = False  # some records could not be read; the report says so and is never auto-approved
+    incomplete: bool = False  # some records could not be read; the report says so
 
 
 def _has_applied(store: ProposalStore, config: ProjectConfig, proposal_type: str) -> bool:
@@ -100,7 +100,7 @@ def _propose_and_send(
             details={"type": proposal_type, "project": config.project_id, "date": day_text, "incomplete": incomplete, "records": len(refs)},
         )
         automatic = (not config.require_approval) or (config.auto_approve_after_first and not first_ever)
-        if automatic and allow_auto_approve and not incomplete:
+        if automatic and allow_auto_approve:
             proposal = store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
             write_audit(db_path, actor=AUTO_APPROVE_APPROVER_ID, action="proposal.approved", entity_id=proposal.id, details={"automatic": True})
     elif proposal.status == PENDING:

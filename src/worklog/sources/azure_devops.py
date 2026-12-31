@@ -19,7 +19,7 @@ against a real DT3 organisation. The assumptions that could be wrong, for script
 How a read works: find the work items changed since the day before the window (WIQL), fetch their titles in batches, read each one's
 updates, keep those that change Completed Work and happened inside the window in the project's timezone, and turn the change into minutes.
 
-What is reported rather than hidden (each a SourceProblem, not counted, so the report is incomplete and a person looks):
+What is reported rather than hidden (each a SourceProblem, not counted, so the report says it is incomplete):
   * Completed Work reduced: a correction cannot be turned into time, and earlier hours may now be overstated.
   * One edit adding more than `max_hours_per_edit` hours: it cannot say which days it covers.
   * An edit whose time cannot be told, a work item that cannot be read, or an edit with no editor.

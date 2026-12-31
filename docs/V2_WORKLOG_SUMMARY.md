@@ -199,7 +199,7 @@ approval as the other reports.
 
 * **What it says**, for the day (daily) or Monday through the report day (weekly): for each person the hours logged against the expected day, split by project; each task (the PBI), how
   long, and what they wrote; a day-by-day line in the weekly; hours by project; which tasks are done in Jira; people with no rows or no timesheet; rows with no PBI; and any file or
-  row that could not be read (the report is then marked **Incomplete** and is never posted without a person).
+  row that could not be read (the report is then marked **Incomplete** and says what could not be read).
 * **The project comes from the PBI.** The timesheet has no project column. A PBI that is a Jira ticket (RSA-42) is looked up in Jira, which says its title, its project and whether it is
   done. A key Jira does not know (a typo, or `PBI-48213`) is shown under "no project", never as a made-up project. A layout that does have a project column uses it. If the PBI is a plain
   number, there is no project.

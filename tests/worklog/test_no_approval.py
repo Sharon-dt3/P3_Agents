@@ -111,7 +111,7 @@ def test_the_worker_posts_a_late_make_up_when_no_approval_is_needed(db):
     assert len(posts.posts) == 1
 
 
-def test_a_work_record_report_with_unreadable_records_waits_even_when_no_approval_is_needed(db):
+def test_a_work_record_report_with_unreadable_records_is_posted_when_no_approval_is_needed(db):
     class Source:
         name = "mock"
 
@@ -121,7 +121,8 @@ def test_a_work_record_report_with_unreadable_records_waits_even_when_no_approva
     cfg = parse_project_config(project_data(publish={"target_channel_id": "c", "require_approval": False}))
     posts = RecordingPublisher()
     result = job.run_daily_report(cfg, Source(), date(2026, 10, 12), publisher=posts, db_path=db)
-    assert result.status == job.AWAITING_APPROVAL and result.incomplete and posts.posts == []
+    assert result.status == job.PUBLISHED and result.incomplete
+    assert "x.xlsx, row 4" in posts.posts[0][1]  # it says what is missing
 
 
 def test_a_complete_work_record_report_is_posted_without_approval_when_the_file_says_so(db):
@@ -142,7 +143,7 @@ def test_a_complete_work_record_report_is_posted_without_approval_when_the_file_
 
 def test_check_says_that_no_approval_is_needed():
     text = "\n".join(Worker.describe_runtimes([ProjectRuntime(activity_config(require_approval=False), Reader(), None)]))
-    assert "NO APPROVAL NEEDED: reports are posted as soon as they are made (an incomplete one still waits for a person)" in text
+    assert "NO APPROVAL NEEDED: reports are posted as soon as they are made (an incomplete one too, saying what could not be read)" in text
     assert "NO APPROVAL" not in "\n".join(Worker.describe_runtimes([ProjectRuntime(activity_config(), Reader(), None)]))
 
 

@@ -2,7 +2,7 @@
 says so, as soon as it is made).
 
 Same gate as the other reports (job._propose_and_send). Timesheets that cannot be found at all (no permission, no folder) stop the job and post nothing. A person's file that
-cannot be read, or a row that cannot be understood, is shown in the report, which is then marked Incomplete and is never approved automatically.
+cannot be read, or a row that cannot be understood, is shown in the report, which is then marked Incomplete. It is posted like any other where the project needs no approval.
 """
 
 from __future__ import annotations
