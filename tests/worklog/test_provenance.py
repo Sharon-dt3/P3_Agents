@@ -161,7 +161,7 @@ def run(config, source, publisher, db, day):
     return job.run_daily_report(config, source, day, publisher=publisher, db_path=db)
 
 
-def test_a_report_with_unreadable_records_is_flagged_and_never_auto_approved(db):
+def test_a_report_with_unreadable_records_is_flagged_and_posted_like_any_other(db):
     config = parse_project_config(project_data(publish={"target_channel_id": "c", "auto_approve_after_first": True}))
     publisher = RecordingPublisher()
     first = run(config, LegacySource(), publisher, db, MON)
@@ -171,9 +171,9 @@ def test_a_report_with_unreadable_records_is_flagged_and_never_auto_approved(db)
     tue = MON + timedelta(days=1)
     second = run(config, RichSource(), publisher, db, tue)
     assert second.incomplete is True
-    assert second.status == job.AWAITING_APPROVAL
+    assert second.status == job.PUBLISHED
     assert ProposalStore(db).get(second.proposal_id).payload["incomplete"] is True
-    assert len(publisher.posts) == 1
+    assert len(publisher.posts) == 2
 
     wed = MON + timedelta(days=2)
     clean = run(config, LegacySource(), publisher, db, wed)

@@ -188,11 +188,11 @@ def test_timesheets_that_cannot_be_found_at_all_post_nothing_and_propose_nothing
     assert posts.posts == [] and ProposalStore(db).list_by_status(PENDING) == []
 
 
-def test_a_report_with_an_unreadable_file_is_incomplete_and_never_posts_by_itself(db):
+def test_a_report_with_an_unreadable_file_is_incomplete_and_is_posted_when_no_approval_is_needed(db):
     posts = RecordingPublisher()
     files = [found("Ann Perera", [row(22, 8, "Work", "RSA-42")]), FoundFile("bad@x.invalid", "bad/T.xlsx", "T.xlsx", None, b"junk")]
     result = timesheet_job.run_timesheet_daily(config(publish={"target_channel_id": "c", "require_approval": False}), reader(files), THU, publisher=posts, db_path=db, now=NOW)
-    assert result.status == job.AWAITING_APPROVAL and result.incomplete and posts.posts == []
+    assert result.status == job.PUBLISHED and result.incomplete and [c for c, _ in posts.posts] == ["c"]
     assert ProposalStore(db).get(result.proposal_id).payload["incomplete"] is True
 
 

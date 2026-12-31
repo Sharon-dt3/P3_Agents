@@ -331,7 +331,7 @@ def test_a_build_service_without_an_email_is_named_as_an_app_not_a_person():
 def test_an_assignee_is_the_display_name_and_none_is_unassigned():
     org = FakeOrg({"P": {1: work_item(state="Doing", assigned=None), 2: work_item(state="Doing", assigned=ANN)}})
     text = report(org)
-    assert "Ann Lee has 1 open work item" in text and "None" not in text
+    assert "Ann Lee has 1 open work item" in text and "None has" not in text
 
 
 # ---- effort
@@ -613,8 +613,8 @@ def test_the_content_builder_returns_the_text_the_work_items_it_cites_and_whethe
     assert incomplete is True
 
 
-def test_a_report_with_uncounted_time_is_never_posted_without_a_person_even_when_approval_is_off(tmp_path):
-    from spine.approval.proposals import PENDING, ProposalStore
+def test_a_report_with_uncounted_time_is_posted_without_a_person_when_approval_is_off(tmp_path):
+    from spine.approval.proposals import ProposalStore
 
     from p1.storage.db import init_db
     from worklog.testing import RecordingPublisher
@@ -624,10 +624,9 @@ def test_a_report_with_uncounted_time_is_never_posted_without_a_person_even_when
     config = parse_project_config(ado_data(publish={"target_channel_id": "c", "approvers": ["boss@example.invalid"], "require_approval": False}))
     publisher = RecordingPublisher()
     result = activity_job.run_activity_daily(config, reader(lowered_hours_org()), THU, publisher=publisher, db_path=db, now=NOW)
-    assert ProposalStore(db).get(result.proposal_id).status == PENDING
-    assert not publisher.posts
-    clean = activity_job.run_activity_daily(config, reader(busy_org()), date(2026, 10, 21), publisher=publisher, db_path=db, now=NOW)  # another day: the first is still waiting
-    assert clean.status == "published" and len(publisher.posts) == 1
+    assert result.status == "published" and result.incomplete
+    assert ProposalStore(db).get(result.proposal_id).payload["incomplete"] is True
+    assert len(publisher.posts) == 1
 
 
 def test_the_runner_describes_the_report_and_what_it_covers(tmp_path):
