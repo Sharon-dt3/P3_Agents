@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+from spine.approval.kill_switch import KILL_SWITCH_VARIABLE
 from spine.approval.proposals import PENDING, ProposalStore
 
 from p1.storage.db import init_db
@@ -296,3 +297,15 @@ def test_the_retry_runs_on_a_timer_unless_catch_up_is_off(db):
     retry = w.scheduler().get_job("worklog_retry")
     assert retry.func == w.retry_missed and retry.trigger.interval == timedelta(minutes=runner.RETRY_MINUTES)
     assert w.scheduler(retry_missed=False).get_job("worklog_retry") is None
+
+
+def test_a_report_the_kill_switch_held_is_sent_by_the_running_worker_after_release(db, tmp_path, monkeypatch):
+    flag = tmp_path / "kill_switch.json"
+    monkeypatch.setenv(KILL_SWITCH_VARIABLE, str(flag))
+    flag.write_text('{"by": "someone"}', encoding="utf-8")
+    w, _, publisher = automatic_worker(db, FixedSource(), now=at(2026, 10, 14, 18))
+    assert [r.status for _, r in w.retry_missed()] == [job.HELD_BY_KILL_SWITCH] and publisher.posts == []
+
+    flag.unlink()
+
+    assert [r.status for _, r in w.retry_missed()] == [job.PUBLISHED] and len(publisher.posts) == 1

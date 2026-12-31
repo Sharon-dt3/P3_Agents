@@ -23,6 +23,7 @@ sync has already resolved a richer name into.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -58,9 +59,49 @@ def stored_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH
 
 
 def resolve_display_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> str:
-    """The name to print in a digest or a Teams message: the stored name (see stored_display_name) made safe,
-    because people choose their own display names and a name must not be able to add formatting or links."""
-    return safe_display_name(stored_display_name(member_id, db_path=db_path))
+    """The name to print in a digest or a Teams message: the name on file (see known_name), or else what is stored for
+    them, made safe because people choose their own display names and a name must not be able to add formatting or links."""
+    return known_name(member_id, db_path=db_path) or safe_display_name(stored_display_name(member_id, db_path=db_path))
+
+
+def known_name(member_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> str | None:
+    """The person's name, made safe; None when only an id or an address is known for them. A channel's owner is recorded
+    by email address, so an address is matched to the names on file."""
+    name = stored_display_name(member_id, db_path=db_path)
+    if name == member_id:
+        name = _name_for_address(member_id, db_path=db_path) if "@" in member_id else None
+    return safe_display_name(name) if name and "@" not in name else None
+
+
+def member_ids(*, db_path: str | Path = DEFAULT_DB_PATH) -> list[str]:
+    """Everyone on file."""
+    conn = get_connection(db_path)
+    try:
+        return [row["id"] for row in conn.execute("SELECT id FROM members")]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def _name_for_address(address: str, *, db_path: str | Path) -> str | None:
+    """The one person on file whose name spells the address: Jane Doe for jane.doe@, janedoe@ or janed@. None when
+    nobody or more than one person does, because a wrong name is worse than none."""
+    wanted = re.sub(r"[^a-z0-9]", "", address.split("@")[0].lower())
+    conn = get_connection(db_path)
+    try:
+        names = [row["display_name"] for row in conn.execute("SELECT DISTINCT display_name FROM members")]
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    matches = [name for name in names if wanted in _spellings(name)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _spellings(name: str) -> set[str]:
+    words = [word for word in re.split(r"[^a-z0-9]+", name.lower()) if word]
+    return {"".join(words), words[0] + words[-1][0]} if len(words) > 1 else set()
 
 
 def load_known_names(path: str | Path = KNOWN_NAMES_PATH) -> dict[str, str]:

@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -35,7 +36,7 @@ from p1.blocker_agent.judgement import Judgement
 from p1.blocker_agent.store import JudgementStore
 from p1.config.schema import ChannelConfig
 from p1.storage.db import get_connection
-from p1.storage.members_repo import resolve_display_name
+from p1.storage.members_repo import known_name, member_ids, resolve_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ FROM_HOUR, TO_HOUR = time(9, 0), time(17, 0)
 KINDS = {"nudge": "blocker_nudge", "escalate": "blocker_escalation"}
 """The proposal type for each kind of message."""
 SIGNATURE = "(An automatic follow-up from the channel assistant.)"
+UNNAMED_PERSON, UNNAMED_RECIPIENT = "a team member", "there"
+"""What is written when no name is on file: an id or an address is never printed as if it were one."""
 DAYS = {0: "Mon", 1: "Tue", 2: "Wed", 3: "Thu", 4: "Fri", 5: "Sat", 6: "Sun"}
 
 
@@ -90,8 +93,22 @@ def _recipient(judgement: Judgement, config: ChannelConfig) -> str | None:
     return config.channel_owner_id if judgement.action == "escalate" else judgement.who
 
 
-def _message(judgement: Judgement, to: str, db_path: str | Path) -> str:
-    body = judgement.wording.replace("{person}", resolve_display_name(to, db_path=db_path))
+def _with_names(text: str, people: Iterable[str], db_path: str | Path) -> str:
+    """The draft with each person it mentions by id written by name. The model is shown ids only, and may write one whole
+    or just its first block."""
+    for person in people:
+        forms = [person, person.split("-")[0]] if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", person) else [person]
+        pattern = rf"(?<![\w-])(?:{'|'.join(re.escape(form) for form in forms)})(?![\w-])"
+        if re.search(pattern, text, re.IGNORECASE):
+            name = known_name(person, db_path=db_path) or UNNAMED_PERSON
+            text = re.sub(pattern, lambda _, name=name: name, text, flags=re.IGNORECASE)
+    return text
+
+
+def _message(judgement: Judgement, to: str, config: ChannelConfig, db_path: str | Path) -> str:
+    people = {*member_ids(db_path=db_path), *config.roster, config.channel_owner_id, to}
+    body = _with_names(judgement.wording, sorted(people), db_path)
+    body = body.replace("{person}", known_name(to, db_path=db_path) or UNNAMED_RECIPIENT)
     cited = ", ".join(e.message_id for e in judgement.evidence)
     return f"{body}\n\nThis is about message(s) {cited} in the channel.\n{SIGNATURE}"
 
@@ -144,7 +161,7 @@ def _send(
     if permission is not None and not permission.allowed:
         return Outcome(False, f"the fleet coordinator: {permission.reason}"[:160])
     proposals = ProposalStore(db_path)
-    content = _message(judgement, to, db_path)
+    content = _message(judgement, to, config, db_path)
     payload = {
         "channel_id": judgement.channel_id, "member_id": to, "blocker_message_id": judgement.message_id, "kind": judgement.action,
         "urgency": judgement.urgency, "evidence_message_ids": [e.message_id for e in judgement.evidence], "content": content,

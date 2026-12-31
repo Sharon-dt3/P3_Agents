@@ -16,6 +16,7 @@ from p1.blocker_agent.sender import APPROVER, send_if_allowed
 from p1.blocker_agent.store import JudgementStore
 from p1.config.schema import ChannelConfig
 from p1.storage.db import get_connection
+from p1.storage.members_repo import known_name
 from tests.unit.test_blocker_agent import BLOCKER_TEXT, CHANNEL, NOW, Gateway, answer, db, rows, said  # noqa: F401
 
 SENDING = {"P1_BLOCKER_AGENT": "1", "P1_BLOCKER_AGENT_SENDS": "1"}
@@ -354,3 +355,68 @@ def test_the_next_look_asks_again_and_sends_once_deb_allows(db, tmp_path):
 
     assert outcome.sent
     assert len(publisher.sent) == 1
+
+
+# --- people are written by name, never by id or address ----------------------------------------------------------------------------
+
+AUTHOR = "a1b2c3d4-1111-2222-3333-444455556666"
+
+
+def sent_text(db, wording, *, named=(), **changes) -> str:
+    """What the recipient gets for a draft worded this way, about a blocker raised by AUTHOR."""
+    said(db, "b1", AUTHOR, 5, BLOCKER_TEXT, "blocker")
+    conn = get_connection(db)
+    try:
+        for member_id, name in named:
+            conn.execute("INSERT OR REPLACE INTO members (id, display_name) VALUES (?, ?)", (member_id, name))
+        conn.commit()
+    finally:
+        conn.close()
+    (judgement,) = judge(db, Gateway(answer(wording=wording)))
+    publisher = Publisher()
+    assert act(db, judgement, publisher, **changes).sent
+    return publisher.sent[0][1]
+
+
+@pytest.mark.parametrize("written", [AUTHOR, "a1b2c3d4", "A1B2C3D4"])
+def test_an_id_the_model_wrote_is_sent_as_the_name(db, written):
+    text = sent_text(db, f"Hi {{person}}, {written} is still blocked.", named=[(AUTHOR, "Jane Doe")])
+
+    assert "Jane Doe is still blocked." in text and "a1b2c3d4" not in text.lower()
+
+
+def test_an_id_with_no_name_on_file_is_not_printed(db):
+    text = sent_text(db, "Hi {person}, a1b2c3d4 is still blocked.", named=[(AUTHOR, AUTHOR)])
+
+    assert "a team member is still blocked." in text and "a1b2c3d4" not in text
+
+
+@pytest.mark.parametrize(
+    ("address", "greeting"),
+    [("JaneD@example.invalid", "Hi Jane Doe,"), ("jane.doe@example.invalid", "Hi Jane Doe,"), ("boss@example.invalid", "Hi there,")],
+)
+def test_an_owner_recorded_by_address_is_greeted_by_name_or_not_at_all(db, address, greeting):
+    said(db, "b1", "amy", 9, BLOCKER_TEXT, "blocker")
+    conn = get_connection(db)
+    try:
+        conn.execute("INSERT OR REPLACE INTO members (id, display_name) VALUES ('j', 'Jane Doe')")
+        conn.commit()
+    finally:
+        conn.close()
+    (judgement,) = judge(db, Gateway(answer(action="escalate")))
+    publisher = Publisher()
+
+    assert act(db, judgement, publisher, channel_owner_id=address).sent
+    assert publisher.sent[0][1].startswith(greeting) and "@" not in publisher.sent[0][1]
+
+
+def test_an_address_two_people_could_own_names_neither(db):
+    conn = get_connection(db)
+    try:
+        conn.execute("INSERT OR REPLACE INTO members (id, display_name) VALUES ('j1', 'Jane Doe')")
+        conn.execute("INSERT OR REPLACE INTO members (id, display_name) VALUES ('j2', 'Jane Dale')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert known_name("janed@example.invalid", db_path=db) is None
