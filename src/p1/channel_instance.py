@@ -41,6 +41,7 @@ def settings_for(folder: Path, channel: ChannelConfig | None = None) -> dict[str
         "P1_DB_PATH": str(folder / "p1.db"),
         "P1_OUTCOMES_DIR": str(folder / "outcomes"),
         "P1_AUTO_APPROVE_FIRST_PUBLISH": "1",
+        "P1_AUTO_APPROVE_FIRST_NUDGE": "1",
         "P1_BLOCKER_AGENT": "0",
         "P1_BLOCKER_AGENT_SENDS": "0",
         "P1_CHANNEL_REPOS": _repositories(channel),

@@ -35,6 +35,8 @@ from p1.config.schema import ChannelConfig
 from p1.nudges.nudge_job import (
     ALREADY_SENT,
     AUTO_APPROVE_APPROVER_ID,
+    AUTO_APPROVE_FIRST_APPROVER_ID,
+    AUTO_APPROVE_FIRST_ENV,
     AWAITING_APPROVAL,
     CAP_REACHED,
     DISABLED,
@@ -436,3 +438,30 @@ def test_nudge_wording_differs_between_no_message_and_posted_no_update(db_path):
     assert bob_proposal.payload["state"] == NO_MESSAGE
     assert dave_proposal.payload["state"] == POSTED_NO_UPDATE
     assert bob_proposal.payload["content"] != dave_proposal.payload["content"]
+
+
+# --- the switch that sends a first nudge without a person --------------------
+
+
+def test_switched_on_a_first_nudge_is_sent_and_the_audit_says_a_rule_decided(db_path, monkeypatch):
+    monkeypatch.setenv(AUTO_APPROVE_FIRST_ENV, "1")
+    config = _config()
+    publisher = _RecordingPublisher()
+
+    results = run_nudge_job(config.channel_id, config, publisher, day=DAY1, db_path=db_path)
+
+    assert _result_for(results, "bob").status == SENT
+    proposal = ProposalStore(db_path).get_by_idempotency_key(f"{config.channel_id}:bob:{DAY1.isoformat()}:1")
+    assert proposal.status == APPLIED
+    assert proposal.approver_id == AUTO_APPROVE_FIRST_APPROVER_ID
+
+
+@pytest.mark.parametrize("raw", [None, "0"])
+def test_switched_off_a_first_nudge_still_waits_for_a_person(db_path, monkeypatch, raw):
+    if raw is not None:
+        monkeypatch.setenv(AUTO_APPROVE_FIRST_ENV, raw)
+    config = _config()
+
+    results = run_nudge_job(config.channel_id, config, _RecordingPublisher(), day=DAY1, db_path=db_path)
+
+    assert _result_for(results, "bob").status == AWAITING_APPROVAL

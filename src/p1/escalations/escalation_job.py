@@ -85,7 +85,6 @@ load-bearing on its own:
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date as date_type
@@ -93,6 +92,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from p1.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
+from p1.approval.switches import switched_on
 from p1.approval.write_guard import (
     HELD_BY_KILL_SWITCH,
     KillSwitchPressedError,
@@ -122,18 +122,11 @@ AUTO_APPROVE_APPROVER_ID = "system:auto_approve_after_first_escalation"
 # first one then stays pending for a person, as before. The approver id says which rule decided, so the audit never claims a person did.
 AUTO_APPROVE_FIRST_ENV = "P1_AUTO_APPROVE_FIRST_ESCALATION"
 AUTO_APPROVE_FIRST_APPROVER_ID = "system:auto_approve_first_escalation"
-_TRUE, _FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off", ""}
 
 
 def auto_approve_first_from_environment(env: Mapping[str, str] | None = None) -> bool:
     """False unless the setting is on. A set-but-unreadable value is an error, never a quiet default either way."""
-    env = os.environ if env is None else env
-    raw = (env.get(AUTO_APPROVE_FIRST_ENV) or "").strip().lower()
-    if raw in _TRUE:
-        return True
-    if raw in _FALSE:
-        return False
-    raise ValueError(f"{AUTO_APPROVE_FIRST_ENV} must be 1 or 0, not {raw!r}")
+    return switched_on(AUTO_APPROVE_FIRST_ENV, env)
 
 # A safety bound on how far back _streak_dates_ending_at() will ever
 # walk, in calendar days (so it also covers the weekends/non-working

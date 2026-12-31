@@ -17,6 +17,7 @@ _OPT_IN_SETTINGS = (
     "P1_WRITE_OUTCOME_RECORDS",
     "P1_OUTCOMES_DIR",
     "P1_AUTO_APPROVE_FIRST_ESCALATION",  # a first escalation is approved by the job: tests that expect it pending would find it applied
+    "P1_AUTO_APPROVE_FIRST_NUDGE",  # a first nudge is sent by the job: tests that expect it pending would find it applied
     "P1_BLOCKER_AGENT",  # the observe-only blocker agent spends model calls: off in tests unless a test turns it on
     "P1_BLOCKER_AGENT_CALLS_A_DAY",
     "P1_BLOCKER_AGENT_SENDS",  # the agent sends its own nudges and escalations: a test must never send because the live .env says so

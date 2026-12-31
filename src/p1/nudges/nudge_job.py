@@ -66,7 +66,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from p1.approval.proposals import APPLIED, PENDING, REJECTED, ProposalStore
-from p1.approval.write_guard import HELD_BY_KILL_SWITCH, KillSwitchPressedError, WriteRefusedError, guarded_send
+from p1.approval.switches import switched_on
+from p1.approval.write_guard import (
+    HELD_BY_KILL_SWITCH,
+    KillSwitchPressedError,
+    WriteRefusedError,
+    guarded_send,
+)
 from p1.config.calendar import is_working_day
 from p1.config.schema import NOBODY_YET, ChannelConfig
 from p1.nudges.shared_cap import SharedCapUnavailableError, shared_cap_from_environment
@@ -91,6 +97,10 @@ CAP_REACHED = "cap_reached"
 CAP_UNAVAILABLE = "cap_unavailable"
 AWAITING_APPROVAL = "awaiting_approval"
 REJECTED_STATUS = "rejected"
+# Switched on, a person's FIRST nudge ever is approved by the job too, so no nudge waits for a human. Off by default: the first one
+# then stays pending for a person. The approver id says which rule decided, so the audit never claims a person did.
+AUTO_APPROVE_FIRST_ENV = "P1_AUTO_APPROVE_FIRST_NUDGE"
+AUTO_APPROVE_FIRST_APPROVER_ID = "system:auto_approve_first_nudge"
 ALREADY_SENT = "already_sent"
 SENT = "sent"
 
@@ -147,6 +157,7 @@ def run_nudge_job(
     proposal_store: ProposalStore | None = None,
     nudge_store: NudgeStore | None = None,
     ledger_records: list[ParticipationRecord] | None = None,
+    auto_approve_first: bool | None = None,
 ) -> list[NudgeResult]:
     """Idempotent and cap-respecting: safe to call any number of times
     for the same channel_id/day. `day` defaults to "today" the same way
@@ -158,7 +169,12 @@ def run_nudge_job(
     excepted member, to prove this function's own per-member exceptions
     check (guarantee 2 in the module docstring) holds even when the
     ledger itself cannot be trusted.
+
+    `auto_approve_first`: when True a person's first nudge is approved by this job as well. None reads P1_AUTO_APPROVE_FIRST_NUDGE
+    (off when it is not set).
     """
+    if auto_approve_first is None:
+        auto_approve_first = switched_on(AUTO_APPROVE_FIRST_ENV)
     proposal_store = proposal_store or ProposalStore(db_path)
     nudge_store = nudge_store or NudgeStore(db_path)
     resolved_day = day or datetime.now(timezone.utc).date()
@@ -199,6 +215,7 @@ def run_nudge_job(
         result = _run_one_member(
             channel_id, record, config, publisher, date_str,
             proposal_store=proposal_store, nudge_store=nudge_store, db_path=db_path,
+            auto_approve_first=auto_approve_first,
         )
         results.append(result)
 
@@ -215,6 +232,7 @@ def _run_one_member(
     proposal_store: ProposalStore,
     nudge_store: NudgeStore,
     db_path: str | Path,
+    auto_approve_first: bool,
 ) -> NudgeResult:
     member_id = record.member_id
 
@@ -269,6 +287,8 @@ def _run_one_member(
         )
         if not is_first_nudge_ever:
             proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_APPROVER_ID)
+        elif auto_approve_first:
+            proposal = proposal_store.approve(proposal.id, approver_id=AUTO_APPROVE_FIRST_APPROVER_ID)
         # If this IS this person's first nudge ever, proposal is left
         # PENDING -- guarded_send() below refuses it (and logs that
         # refusal) exactly like run_daily_digest_job's own first-publish
