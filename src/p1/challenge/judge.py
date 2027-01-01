@@ -36,6 +36,7 @@ class DraftEvidence(BaseModel):
 
 
 class ChallengeDraft(BaseModel):
+    complaint: str = ""  # first, so the model settles what is said about the summary before it names the kind
     kind: Literal["dispute", "question", "other"]
     verdict: Literal["summary_wrong", "summary_right", "no_evidence"] = NO_EVIDENCE
     evidence: list[DraftEvidence] = []
@@ -71,6 +72,7 @@ class Question:
     arrived: str
     author: str
     message_text: str
+    under_summary: bool  # a reply in the summary's thread: it is about the summary, whatever its words
 
 
 def _short(text: str, limit: int = _TEXT_LIMIT) -> str:
@@ -89,6 +91,22 @@ def safe_sentence(text: str) -> str:
     if _GENDERED.search(flat):
         return ""
     return flat if len(flat) <= _EXPLANATION_LIMIT else flat[:_EXPLANATION_LIMIT].rsplit(" ", 1)[0] + " ..."
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_LABEL = re.compile(r"\bM(\d+)\b")
+
+
+def without_labels(text: str, count: int) -> str:
+    """The text without any sentence naming a message by the label the model was given it under: nobody else has the labels."""
+    kept = [s for s in _SENTENCE_END.split(text or "") if not any(1 <= int(n) <= count for n in _LABEL.findall(s))]
+    return " ".join(kept)
+
+
+def _complains(draft: ChallengeDraft, question: Question) -> bool:
+    """A new message in the channel is about the summary only if it says so in its own words: a late update is just an update."""
+    words = plain_text(draft.complaint)
+    return question.under_summary or (bool(words) and words in plain_text(question.message_text))
 
 
 def judge(gateway, question: Question, *, registry: PromptRegistry | None = None) -> Judgement:
@@ -112,7 +130,7 @@ def judge(gateway, question: Question, *, registry: PromptRegistry | None = None
 
 
 def checked(draft: ChallengeDraft, question: Question) -> Judgement:
-    if draft.kind == OTHER:
+    if draft.kind == OTHER or not _complains(draft, question):
         return Judgement(OTHER, NO_EVIDENCE)
     evidence: list[Evidence] = []
     seen: set[str] = set()
@@ -133,4 +151,4 @@ def checked(draft: ChallengeDraft, question: Question) -> Judgement:
     verdict = draft.verdict
     if (verdict == WRONG and not evidence) or (verdict == RIGHT and not evidence and not summary_quote):
         verdict = NO_EVIDENCE
-    return Judgement(draft.kind, verdict, tuple(evidence), summary_quote, safe_sentence(draft.explanation))
+    return Judgement(draft.kind, verdict, tuple(evidence), summary_quote, safe_sentence(without_labels(draft.explanation, len(question.evidence))))

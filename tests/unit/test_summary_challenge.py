@@ -88,7 +88,8 @@ def dispute(*evidence, **extra):
 
     def answer(prompt):
         found = [{"message": labelled(prompt, words), "quote": words, "belongs_in": where} for words, where in evidence]
-        return {"kind": "dispute", "verdict": "summary_wrong" if found else "no_evidence", "evidence": found, **extra}
+        said = re.search(r"THE MESSAGE \([^)]*\), from [^\n]*:\n(.*?)\n=====", prompt, re.DOTALL).group(1)  # all of it is the complaint
+        return {"kind": "dispute", "verdict": "summary_wrong" if found else "no_evidence", "evidence": found, "complaint": said, **extra}
 
     return answer
 
@@ -303,3 +304,30 @@ def test_an_explanation_that_guesses_someones_gender_is_not_posted(db_path, publ
 
     content = publisher.read_log()[0]["content"]
     assert content == "Bob at 10:00: “Deployed the export job.”"
+
+
+@pytest.mark.parametrize("complaint", ["", "you left me out"])  # none given, or words the message does not hold
+def test_a_late_update_that_complains_of_nothing_is_left_alone(db_path, publisher, complaint):
+    say(db_path, "m-late", "alice", "2025-06-02T17:45:00", "I fixed the login page.", label="update")
+    tick(db_path, Model(dispute(("I fixed the login page", "update"), complaint=complaint)), publisher)
+
+    assert publisher.read_log() == []
+    assert ChallengeStore(db_path).get("m-late").outcome == "ignored"
+    assert DigestStore(db_path).get_by_idempotency_key(f"{CHANNEL}:2025-06-02:daily")["content"] == POSTED_SUMMARY
+
+
+def test_a_reply_under_the_summary_needs_no_words_of_complaint(db_path, publisher):
+    say(db_path, "m-reply", "alice", "2025-06-02T17:45:00", "I fixed the login page.", root=SUMMARY_ID)
+    tick(db_path, Model(dispute(("I fixed the login page", "update"), complaint="")), publisher)
+
+    assert publisher.read_log()[0]["content"].startswith("You are right")
+
+
+def test_a_sentence_naming_a_message_by_its_label_is_not_posted(db_path, publisher):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", root=SUMMARY_ID)
+    explanation = "M1 is the update message. The export job is listed."
+    tick(db_path, Model(dispute(verdict="summary_right", summary_quote="Deployed the export job.", explanation=explanation)), publisher)
+
+    [reply] = publisher.read_log()
+    assert "M1" not in reply["content"] and "The export job is listed." in reply["content"]
+

@@ -6528,3 +6528,11 @@ settles the case from facts. The summary never changes on someone's say-so: a me
 - The live "P1 Teams Publisher" flow got that branch the same day: a second condition ahead of the first, which
   replies to `message_id` and then terminates, so the channel post and direct message steps are untouched.
 - Daily summaries only for now; project agents' Jira and Azure DevOps briefs are not covered.
+
+## 2027-01-01 — A late update is not a challenge
+
+The first real try showed that every new message posted after a summary was answered as a dispute ("You are right"),
+and the summary reposted. A new message in the channel now counts only when the model quotes words of it that are about
+the summary or the record, and the code checks they are there (prompt v2, `complaint`). A reply under the summary needs
+none. A question so worded ("why is my update not in it?") is now answered too. A sentence naming a message by its
+prompt label ("M2") is left out of the reply.

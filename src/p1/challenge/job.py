@@ -31,7 +31,7 @@ from p1.challenge.find import (
     load_messages,
     published_days,
 )
-from p1.challenge.judge import OTHER, QUESTION, WRONG, Judgement, Question, judge
+from p1.challenge.judge import OTHER, Judgement, Question, judge
 from p1.config.schema import ChannelConfig
 from p1.detection.pipeline import apply_corrections
 from p1.publishing.daily_job import AUTO_APPROVE_APPROVER_ID
@@ -129,7 +129,7 @@ class _Pass:
         labels = self.labels()
         judgement = judge(self.gateway, self.question(candidate, messages, summary_text, labels))
 
-        if not _wants_an_answer(judgement, candidate):
+        if not _wants_an_answer(judgement):
             self.store.save(replace(record, outcome=IGNORED, attempts=0))
             return
 
@@ -218,6 +218,7 @@ class _Pass:
             arrived="a reply under the summary" if candidate.under_summary else "a new message in the channel",
             author=self.name_of(message.author_id),
             message_text=message.text,
+            under_summary=candidate.under_summary,
         )
 
     def heading(self, m: Message, candidate: Candidate, summary_text: str, labels) -> str:
@@ -286,11 +287,7 @@ class _Pass:
         self.store.mark_answered(record.message_id)
 
 
-def _wants_an_answer(judgement: Judgement, candidate: Candidate) -> bool:
-    """A reply about the summary gets one. A new message in the channel gets one only when it disputes the summary:
-    an ordinary question or update there is left alone."""
-    if judgement.kind == OTHER:
-        return False
-    if candidate.under_summary:
-        return True
-    return judgement.verdict == WRONG or judgement.kind != QUESTION
+def _wants_an_answer(judgement: Judgement) -> bool:
+    """Anything about the summary gets one. The judge calls a new message in the channel "other" unless its own words are
+    about the summary, so ordinary questions and updates there are left alone."""
+    return judgement.kind != OTHER
