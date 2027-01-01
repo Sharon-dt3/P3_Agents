@@ -19,6 +19,7 @@ from pathlib import Path
 from spine.approval.proposals import Proposal
 
 from worklog import activity_job, timesheet_job
+from worklog.activity_seen import SeenItems
 from worklog.audit import scrub
 from worklog.config import AZURE_DEVOPS_ACTIVITY, ConfigError, ProjectConfig
 from worklog.hours import week_start_for
@@ -76,6 +77,7 @@ def make_activity_refresher(
     now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     reader_factory: ReaderFactory | None = None,
     base_dir: str | Path | None = None,
+    db_path: str | Path | None = None,
 ) -> Callable[[Proposal], Refresh | None]:
     """A function to hand to approve_and_send. It returns None for anything that is not a Jira activity or timesheet activity report. `base_dir` is where a timesheet
     report's layout file and local folder are found (the repository's root)."""
@@ -98,7 +100,8 @@ def make_activity_refresher(
             if proposal.type in TIMESHEET_TYPES:
                 content, refs, incomplete = timesheet_job.build_timesheet_content(config, reader, first, last, now_fn())  # type: ignore[arg-type]
             else:
-                content, refs, incomplete = activity_job.build_activity_content(config, reader, first, last, now_fn())  # type: ignore[arg-type]
+                seen = SeenItems(db_path, project_id) if db_path else None
+                content, refs, incomplete = activity_job.build_activity_content(config, reader, first, last, now_fn(), seen=seen)  # type: ignore[arg-type]
         except MissingSecretError as exc:
             raise RefreshError(str(exc)) from None
         except SourceError as exc:

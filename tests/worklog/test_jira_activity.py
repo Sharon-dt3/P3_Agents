@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timezone
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
 import pytest
 
 from worklog import jira_activity
+from worklog.activity_seen import DAYS_KEPT, SeenItems
 from worklog.http import HttpClient
-from worklog.jira_activity import JiraActivityReader
+from worklog.jira_activity import JiraActivityReader, items_by_project, mark_removed
 from worklog.jira_activity import render_activity as render_linked
 from worklog.sources import SourceError
 from worklog.sources.jira import JiraSettings
@@ -197,11 +199,18 @@ def test_each_active_project_shows_its_status_mix_and_what_happened_in_the_perio
 
 
 def test_status_changes_are_listed_with_before_after_who_and_day_and_capped():
-    moves = [change(stamp(21, f"{h:02d}:00"), "Vijai", ("status", "To Do", "Done")) for h in range(1, 14)]
-    text = report(FakeJira([issue("RSA-1", title="Questions", histories=moves)]))
-    assert "  - RSA-1 Questions: To Do → Done (Vijai, Wed 21 Oct)" in text
+    issues = [issue(f"RSA-{n}", title="Questions", histories=[change(stamp(21, f"{n:02d}:00"), "Vijai", ("status", "To Do", "Done"))]) for n in range(1, 14)]
+    text = report(FakeJira(issues))
+    assert "  - RSA-13 Questions: To Do → Done (Vijai, Wed 21 Oct)" in text
     assert text.count("To Do → Done") == jira_activity.STATUS_MOVES_SHOWN
     assert "  - and 3 more status changes" in text
+
+
+def test_a_long_path_shows_where_it_began_and_its_last_move():
+    steps = ["To Do", "In Progress", "Review", "In Progress", "Review", "Done"]
+    moves = [change(stamp(21, f"{n:02d}:00"), "Vijai", ("status", a, b)) for n, (a, b) in enumerate(pairwise(steps), 1)]
+    text = report(FakeJira([issue("RSA-1", title="Questions", histories=moves)]))
+    assert "  - RSA-1 Questions: To Do → … → Review → Done (Vijai, Wed 21 Oct)" in text
 
 
 def test_who_has_what_assigned_counts_open_issues_by_status_and_ignores_done():
@@ -245,9 +254,10 @@ def test_quiet_projects_are_listed_with_their_size_so_nothing_is_silently_missin
     assert "- No activity in the period: CNP (2)" in text
 
 
-def test_a_project_with_something_in_progress_counts_as_active_even_without_changes():
+def test_a_project_with_something_in_progress_and_no_changes_is_still_shown_but_not_as_activity():
     text = report(FakeJira([issue("VIZ-1", category="indeterminate")]))
-    assert "## Projects with activity (1 of 1)" in text
+    assert "## Projects with activity (0 of 1)" in text
+    assert "## Work in progress, nothing changed (1 project)" in text and "**VIZ, VIZ project**" in text
 
 
 def test_the_busiest_project_comes_first():
@@ -260,7 +270,7 @@ def test_the_busiest_project_comes_first():
 def test_a_jira_where_nothing_moved_says_so_and_still_lists_every_project():
     text = report(FakeJira([issue("RSA-1")]))
     assert "## Projects with activity (0 of 1)" in text
-    assert "- None: no changes, comments, new or resolved issues, and nothing in progress." in text
+    assert "- None: no changes, comments, new or resolved issues." in text
     assert "- No activity in the period: RSA (1)" in text
 
 
@@ -804,3 +814,82 @@ def test_time_logged_on_a_project_the_source_did_not_name_is_not_given_a_made_up
     text = render_linked(replace(summary, time_entries=[entry]))
     assert "in ?:" in text  # the time is still shown, against an unnamed project
     assert "/browse/?" not in text and "[?]" not in text  # in the time section and in the effort section
+
+
+# ---- reading as a person would (2026-12-29)
+
+
+def logged(when, who="Ann"):
+    return change(when, who, ("timeestimate", "", "0"), ("timespent", "", "3600"), ("WorklogId", "", "10"))
+
+
+def closed(when, who="Ann", before="To Do", after="Done"):
+    return change(when, who, ("resolution", "", "Done"), ("status", before, after))
+
+
+def test_logging_time_and_closing_an_issue_are_each_one_change():
+    text = report(FakeJira([issue("RSA-1", histories=[logged(stamp(22, "09:00")), closed(stamp(22, "10:00"))])]))
+    assert "- **Ann**: 2 changes on 1 issue in RSA (" in text
+    assert "time logged 1" in text and "status 1" in text
+    for field in ("timespent", "timeestimate", "WorklogId", "resolution"):
+        assert field not in text
+
+
+def test_an_estimate_changed_on_its_own_still_counts():
+    text = report(FakeJira([issue("RSA-1", histories=[change(stamp(22), "Ann", ("timeestimate", "", "3600"))])]))
+    assert "1 change on 1 issue in RSA (timeestimate 1)" in text
+
+
+def test_work_in_progress_without_changes_is_listed_apart_from_activity():
+    moved = issue("RSA-1", histories=[change(stamp(22), "Vijai", ("summary", "a", "b"))])
+    text = report(FakeJira([moved, issue("VIZ-1", category="indeterminate", assignee="Bob")]))
+    assert "## Projects with activity (1 of 2)" in text
+    waiting = text.index("## Work in progress, nothing changed (1 project)")
+    assert text.index("**RSA,") < waiting < text.index("**VIZ,")
+    assert "Bob has 1 open issue assigned (0 to do, 1 in progress)" in text
+
+
+def test_an_issue_that_moved_twice_is_one_line_in_order_and_is_not_listed_again_as_resolved():
+    histories = [change(stamp(22, "09:00"), "Ann", ("status", "In Discovery", "To Do")), closed(stamp(22, "11:00"), "Bob")]
+    text = report(FakeJira([issue("RSA-1", "Find duplicates", category="done", resolved=stamp(22, "11:00"), histories=histories)]))
+    assert "  - RSA-1 Find duplicates: In Discovery → To Do → Done (Ann, Bob, Thu 22 Oct)" in text
+    assert "resolved RSA-1" not in text
+    assert "1 resolved" in text
+
+
+def test_an_issue_resolved_without_a_status_change_in_the_period_keeps_its_line():
+    text = report(FakeJira([issue("RSA-1", category="done", resolved=stamp(22))]))
+    assert "  - resolved RSA-1 A thing (Thu 22 Oct)" in text
+
+
+def test_issues_gone_since_the_last_report_are_named(tmp_path):
+    seen = SeenItems(tmp_path / "worklog.db", "jira-activity")
+    before = read(FakeJira([issue("RSA-1"), issue("RSA-2", "Removed thing"), issue("OLD-1")]))
+    seen.compare(items_by_project(before), date(2026, 10, 21))
+    seen.keep(date(2026, 10, 21))
+
+    now = read(FakeJira([issue("RSA-1")]))
+    mark_removed(now, *SeenItems(tmp_path / "worklog.db", "jira-activity").compare(items_by_project(now), THU))
+    text = render_activity(now)
+
+    assert "## Projects with activity (1 of 1)" in text
+    assert "  - 1 no longer in Jira since the report of Wed 21 Oct (deleted or moved): RSA-2 Removed thing" in text
+    assert "OLD-1" not in text  # its project is not one the account reads now, which is not the same as deleted
+
+
+def test_the_first_report_and_a_second_one_the_same_day_compare_with_nothing_newer(tmp_path):
+    first = SeenItems(tmp_path / "worklog.db", "jira-activity")
+    assert first.compare({"RSA": {"RSA-1": "A", "RSA-2": "B"}}, THU) == (None, {})
+    first.keep(THU)
+    again = SeenItems(tmp_path / "worklog.db", "jira-activity")
+    assert again.compare({"RSA": {"RSA-1": "A"}}, THU) == (None, {})
+    again.keep(THU)  # the day is already held, so RSA-2 is still there for tomorrow to miss
+    assert SeenItems(tmp_path / "worklog.db", "jira-activity").compare({"RSA": {"RSA-1": "A"}}, date(2026, 10, 23)) == (THU, {"RSA": {"RSA-2": "B"}})
+
+
+def test_only_the_latest_days_are_kept(tmp_path):
+    seen = SeenItems(tmp_path / "worklog.db", "jira-activity")
+    for day in range(1, DAYS_KEPT + 4):
+        seen.compare({"RSA": {f"RSA-{day}": "A"}}, date(2026, 10, day))
+        seen.keep(date(2026, 10, day))
+    assert seen.compare({"RSA": {}}, date(2026, 10, 3)) == (None, {})
