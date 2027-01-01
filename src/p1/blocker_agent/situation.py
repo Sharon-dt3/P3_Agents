@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from statistics import median
 
 from p1.reporting.blocker_followup import plain_text
 from p1.storage.db import get_connection
+from p1.timestamps import parse_timestamp
 
 LOOKBACK_DAYS = 3
 """Only blockers raised this recently are looked at."""
@@ -53,8 +54,7 @@ class Situation:
 
 
 def moment(value: object) -> datetime:
-    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parse_timestamp(str(value))
 
 
 def _said(row) -> Said:

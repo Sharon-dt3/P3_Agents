@@ -78,9 +78,11 @@ def test_an_instance_is_pointed_at_its_own_folder_and_away_from_the_first_channe
     folder = _folder(tmp_path)
     instance = enter(folder, environ)
     assert (instance.name, instance.channel_id, instance.display_name) == ("channel-made-up", CHANNEL, "Made up")
-    assert environ == settings_for(folder.resolve())
+    assert environ == {**settings_for(folder.resolve()), "P1_BLOCKER_AGENT_SENDS": "1"}  # what the folder does not set is left as it was
     assert environ["P1_DB_PATH"] == instance.db_path == str(folder.resolve() / "p1.db")
-    assert environ["SUPABASE_DB_URL"] == "" and environ["P1_BLOCKER_AGENT_SENDS"] == "0"
+    assert environ["SUPABASE_DB_URL"] == ""
+    assert "P1_BLOCKER_AGENT" not in settings_for(folder.resolve())  # the blocker check is on or off as for the first channels (.env)
+    assert environ["P1_BLOCKER_AGENT_SENDS"] == "1"
 
 
 def _name_repositories(folder: Path, *repositories: str) -> None:

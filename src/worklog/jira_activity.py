@@ -33,6 +33,9 @@ CATEGORY_NAMES = {"new": TO_DO, "indeterminate": IN_PROGRESS, "done": DONE}
 STATUS_MOVES_SHOWN = 10
 RESOLVED_SHOWN = 8
 FIELDS_SHOWN = 4
+REMOVED_SHOWN = 10
+TIME_FIELDS = ("timespent", "timeestimate")
+PATH_SHOWN = 4  # statuses in one issue's path; a longer one shows where it began and its last move
 MAX_LINK_KEYS = 100  # a link that lists issues by key stays short enough for a chat message; a longer list is left as plain text rather than cut
 MESSAGE_BUDGET = 20000  # characters; a Teams message holds about 28 KB, so a report over this gives up its longest links first (see render_activity)
 SMALLER_LINK_LISTS = (MAX_LINK_KEYS, 25, 0)
@@ -79,9 +82,12 @@ class ProjectActivity:
         c = Counter(i.category for i in self.issues)
         return {TO_DO: c[TO_DO], IN_PROGRESS: c[IN_PROGRESS], DONE: c[DONE]}
 
+    removed: list[tuple[str, str]] = field(default_factory=list)  # key and title: there at the last report, not now
+
     @property
-    def active(self) -> bool:
-        return bool(self.changes or self.comments or self.created or self.resolved or self.counts[IN_PROGRESS])
+    def moved(self) -> bool:
+        """Something happened here in the period. Work that is only sitting in progress is not something happening."""
+        return bool(self.changes or self.comments or self.created or self.resolved or self.removed)
 
 
 @dataclass
@@ -95,10 +101,34 @@ class ActivitySummary:
     projects: list[ProjectActivity]
     time_entries: list[WorkEntry]  # in the period
     last_time_logged: WorkEntry | None  # the most recent worklog on any visible project, whenever it was
+    compared_with: date | None = None  # the day of the report this one looked back to for items no longer there
 
 
 def _day(d: date) -> str:
     return f"{d:%a} {d.day} {d:%b}"
+
+
+def items_by_project(summary: ActivitySummary) -> dict[str, dict[str, str]]:
+    """Every item the report read, by project, with its title: what the next report compares itself with."""
+    return {p.key: {row.key: row.title for row in p.issues} for p in summary.projects}
+
+
+def mark_removed(summary: ActivitySummary, since: date | None, gone: dict[str, dict[str, str]]) -> None:
+    summary.compared_with = since
+    for project in summary.projects:
+        project.removed = sorted(gone.get(project.key, {}).items(), key=lambda item: _key_order(item[0]))
+
+
+def _as_done(items: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """The changes a person made in one edit, from the fields Jira records for it: (field, before, after). Logging time also rewrites the time spent and
+    remaining, and closing an issue also sets its resolution: each is one change, not two or three."""
+    named = {str(item.get("field")) for item in items}
+    implied = set(TIME_FIELDS if "WorklogId" in named else ()) | ({"resolution"} if "status" in named else set())
+    return [
+        ("time logged" if item.get("field") == "WorklogId" else str(item.get("field")), str(item.get("fromString") or ""), str(item.get("toString") or ""))
+        for item in items
+        if str(item.get("field")) not in implied
+    ]
 
 
 class JiraActivityReader:
@@ -214,8 +244,8 @@ class JiraActivityReader:
             if not (first_day <= self._local(when) <= last_day):
                 continue
             who = self._person(history.get("author"))
-            for item in history.get("items", []):
-                project.changes.append(Change(when, who, row.key, row.title, row.project, str(item.get("field")), str(item.get("fromString") or ""), str(item.get("toString") or "")))
+            for name, before, after in _as_done(history.get("items", [])):
+                project.changes.append(Change(when, who, row.key, row.title, row.project, name, before, after))
             project.touched.add(row.key)
         for comment in ((raw["fields"].get("comment") or {}).get("comments") or []):
             when = parse_jira_time(comment["created"])
@@ -250,6 +280,22 @@ def _expected_days(summary: ActivitySummary, working_days: tuple[str, ...], non_
     last = min(summary.last_day, summary.today)
     days = (summary.first_day + timedelta(days=n) for n in range((last - summary.first_day).days + 1))
     return sum(1 for d in days if WEEKDAYS[d.weekday()] in working_days and d not in non_working)
+
+
+def _status_moves(changes: list[Change]) -> list[list[Change]]:
+    """The status changes of each item together, oldest first, so one that moved twice reads as one path. The item moved last comes first."""
+    by_item: dict[str, list[Change]] = defaultdict(list)
+    for change in sorted(changes, key=lambda ch: ch.when):
+        if change.field == "status":
+            by_item[change.issue_key].append(change)
+    return sorted(by_item.values(), key=lambda moves: moves[-1].when, reverse=True)
+
+
+def _path(moves: list[Change]) -> str:
+    statuses = [moves[0].before, *(change.after for change in moves)]
+    if len(statuses) > PATH_SHOWN:
+        statuses = [statuses[0], "…", *statuses[-2:]]
+    return " → ".join(statuses)
 
 
 def _is_person(name: str) -> bool:
@@ -372,12 +418,16 @@ def render_activity(
 
     # ---- by project
     has_time = {proj for (_, proj), minutes in logged.items() if minutes}
-    active = sorted((p for p in summary.projects if p.active or p.key in has_time), key=lambda p: (-len(p.changes), p.key))
-    quiet = [p for p in summary.projects if p not in active]
+    busiest = sorted(summary.projects, key=lambda p: (-len(p.changes), p.key))
+    active = [p for p in busiest if p.moved or p.key in has_time]
+    waiting = [p for p in busiest if p not in active and p.counts[IN_PROGRESS]]
+    quiet = [p for p in summary.projects if p not in active and p not in waiting]
     lines += ["", f"## Projects with activity ({len(active)} of {len(summary.projects)})"]
     if not active:
-        lines.append("- None: no changes, comments, new or resolved issues, and nothing in progress.")
-    for p in active:
+        lines.append("- None: no changes, comments, new or resolved issues.")
+    for p in active + waiting:
+        if waiting and p is waiting[0]:
+            lines += ["", f"## Work in progress, nothing changed ({_plural(len(waiting), 'project')})"]
         c = p.counts
         mix = ", ".join(
             links.status(f"{c[cat]} {label}", p.key, cat, c[cat]) for cat, label in ((TO_DO, "to do"), (IN_PROGRESS, "in progress"), (DONE, "done"))
@@ -392,6 +442,10 @@ def render_activity(
             movement.append(links.issues(f"{len(p.touched)} touched", p.touched))
         if movement:
             lines.append(f"  - In the period: {', '.join(movement)}")
+        if p.removed:
+            named = [f"{'#' if key.isdigit() else ''}{key} {title[:60]}" for key, title in p.removed[:REMOVED_SHOWN]]
+            more = f"; and {len(p.removed) - REMOVED_SHOWN} more" if len(p.removed) > REMOVED_SHOWN else ""
+            lines.append(f"  - {len(p.removed)} no longer in Jira since the report of {_day(summary.compared_with)} (deleted or moved): {'; '.join(named)}{more}")
         who: Counter[str] = Counter(ch.author for ch in p.changes)
         talked: Counter[str] = Counter(name for _, name, _ in p.comments)
         for name in sorted(set(who) | set(talked), key=lambda n: (-who.get(n, 0), n)):
@@ -425,15 +479,21 @@ def render_activity(
                 open_keys[i.assignee].append(i.key)
         for name, (todo, doing) in sorted(workload.items(), key=lambda kv: (-sum(kv[1]), kv[0])):
             lines.append(f"  - {name} has {links.issues(_plural(todo + doing, 'open issue'), open_keys[name])} assigned ({todo} to do, {doing} in progress)")
-        moves = sorted((ch for ch in p.changes if ch.field == "status"), key=lambda ch: ch.when, reverse=True)
-        for ch in moves[:STATUS_MOVES_SHOWN]:
-            lines.append(f"  - {links.issue(ch.issue_key)} {ch.issue_title[:80]}: {ch.before} → {ch.after} ({ch.author}, {_day(local(ch.when).date())})")
-        if len(moves) > STATUS_MOVES_SHOWN:
-            lines.append(f"  - and {len(moves) - STATUS_MOVES_SHOWN} more status changes")
-        for row in sorted(p.resolved, key=lambda r: r.resolved or r.created, reverse=True)[:RESOLVED_SHOWN]:
+        moved = _status_moves(p.changes)
+        for moves in moved[:STATUS_MOVES_SHOWN]:
+            latest = moves[-1]
+            path = _path(moves)
+            movers = ", ".join(dict.fromkeys(ch.author for ch in moves))
+            lines.append(f"  - {links.issue(latest.issue_key)} {latest.issue_title[:80]}: {path} ({movers}, {_day(local(latest.when).date())})")
+        unlisted = sum(len(moves) for moves in moved[STATUS_MOVES_SHOWN:])
+        if unlisted:
+            lines.append(f"  - and {unlisted} more status changes")
+        listed = {moves[-1].issue_key for moves in moved[:STATUS_MOVES_SHOWN]}
+        finished = sorted((r for r in p.resolved if r.key not in listed), key=lambda r: r.resolved or r.created, reverse=True)
+        for row in finished[:RESOLVED_SHOWN]:
             lines.append(f"  - resolved {links.issue(row.key)} {row.title[:80]} ({_day(local(row.resolved).date())})")
-        if len(p.resolved) > RESOLVED_SHOWN:
-            lines.append(f"  - and {len(p.resolved) - RESOLVED_SHOWN} more resolved")
+        if len(finished) > RESOLVED_SHOWN:
+            lines.append(f"  - and {len(finished) - RESOLVED_SHOWN} more resolved")
     if quiet:
         lines.append(f"- No activity in the period: {', '.join(f'{links.project(p.key)} ({len(p.issues)})' for p in quiet)}")
 

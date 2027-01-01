@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from p1.llm.structured import generate_structured
 from p1.prompts import PromptRegistry
 from p1.reporting.facts import DailyFact
+from p1.timestamps import parse_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def plain_text(text: str) -> str:
 
 def _when(posted_at: str) -> datetime | None:
     try:
-        return datetime.fromisoformat((posted_at or "").replace("Z", "+00:00"))
+        return parse_timestamp(posted_at or "")
     except ValueError:
         return None
 

@@ -270,7 +270,7 @@ def test_the_command_exits_1_and_says_why_when_jira_changed(env, monkeypatch):
     jira = Jira()
     pid = prepare(env[1], jira)
     jira.who.append("Esandu")
-    monkeypatch.setattr(cli_module, "make_activity_refresher", lambda projects_dir, secrets, base_dir=None: refresher(env, jira))
+    monkeypatch.setattr(cli_module, "make_activity_refresher", lambda projects_dir, secrets, **options: refresher(env, jira))
     out: list[str] = []
     code = cli_module.main(["--db", "w.db", "--projects-dir", "projects", "--as", APPROVER, "approve", pid[:8]], base_dir=env[0], print_fn=out.append)
     assert code == 1 and "refreshed: Jira changed since this report was prepared" in "\n".join(out)
@@ -297,7 +297,7 @@ def page_env(env, monkeypatch):
 def patch_refresher(monkeypatch, env, jira):
     from worklog import refresh
 
-    monkeypatch.setattr(refresh, "make_activity_refresher", lambda projects_dir, secrets, base_dir=None: refresher(env, jira))
+    monkeypatch.setattr(refresh, "make_activity_refresher", lambda projects_dir, secrets, **options: refresher(env, jira))
 
 
 def test_the_page_re_reads_jira_by_default_and_the_choice_is_in_the_sidebar(page_env):
