@@ -54,9 +54,9 @@ def say(db_path, message_id, author, at, body, *, channel=CHANNEL, root=None, la
         ClassificationStore(db_path).record(message_id=message_id, label=label, method="model", confidence=0.9)
 
 
-@pytest.fixture()
-def db_path(tmp_path):
-    path = str(tmp_path / "test.db")
+def make_database(folder) -> str:
+    """A channel with one update from bob and the day's summary posted, listing it."""
+    path = str(folder / "test.db")
     init_db(path)
     conn = get_connection(path)
     conn.execute("INSERT INTO channels (id, display_name, allowlisted) VALUES ('c1', 'Channel One', 1)")
@@ -72,6 +72,11 @@ def db_path(tmp_path):
     digests.record(channel_id=CHANNEL, date="2025-06-02", type="daily", content=POSTED_SUMMARY, idempotency_key=key)
     digests.mark_published(idempotency_key=key, published_at="2025-06-02T12:00:00+00:00")
     return path
+
+
+@pytest.fixture()
+def db_path(tmp_path):
+    return make_database(tmp_path)
 
 
 def labelled(prompt: str, words: str) -> str:

@@ -83,3 +83,13 @@ def test_degrading_logs_the_primary_providers_real_failure_reason(tmp_path, capl
         gateway.generate("hello", skip_cache=True)
 
     assert "bedrock exhausted (simulated)" in caplog.text
+
+
+def test_a_saved_stand_in_answer_is_asked_again(tmp_path):
+    failing = {"bedrock"}
+    gateway = _make_gateway(tmp_path, "bedrock", fail_providers=failing)
+    assert gateway.generate("hello").degraded is True
+
+    failing.clear()  # the primary provider works again
+
+    assert gateway.generate("hello").provider == "bedrock"

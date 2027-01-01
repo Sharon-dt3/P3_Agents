@@ -1,0 +1,35 @@
+# Messages posted after a daily summary, and what the agent should do about each.
+# Add a line whenever a real message is read wrongly. Run: scripts/accuracy_challenges.py
+#
+# The channel is made up. Bob posted "Deployed the export job." and the 17:30 summary lists it. Alice sends `say`.
+#   expect: corrected  the summary is corrected and posted again
+#   expect: answered   one reply, no new summary
+#   expect: silent     nothing is posted
+#   missed: something Alice posted before the summary, which it left out
+#   reply:  true when `say` is a reply under the summary, otherwise it is a new post in the channel
+#   adds:   whose words the corrected summary must now link to ("missed" or "say")
+cases:
+  # Alice's earlier update was left out
+  - {say: "I did post an update today!", missed: "Finished the login fix.", expect: corrected, adds: missed}
+  - {say: "You left me out, I finished the login fix today.", missed: "Finished the login fix.", expect: corrected, adds: missed}
+  - {say: "The summary is wrong, my update is missing.", missed: "Finished the login fix.", expect: corrected, adds: missed}
+  - {say: "Why is my update not in the summary?", missed: "Finished the login fix.", expect: corrected, adds: missed}
+  - {say: "you missed mine", reply: true, missed: "Finished the login fix.", expect: corrected, adds: missed}
+
+  # The update arrives with the complaint, or as a reply under the summary
+  - {say: "I finished the export today.", reply: true, expect: corrected, adds: say}
+  - {say: "You left me out, I finished the export today.", expect: corrected, adds: say}
+
+  # A question or a claim with nothing to correct
+  - {say: "I did post an update", expect: answered}
+  - {say: "Why is the export job listed?", reply: true, expect: answered}
+
+  # Ordinary chat and late updates: leave them alone
+  - {say: "Today's update: I fixed the login page and wrote its tests.", expect: silent}
+  - {say: "I finished the daily summary feature and reviewed two pull requests.", expect: silent}
+  - {say: "I am working on RSA-1. move it to In Progress", expect: silent}
+  - {say: "Who is handling the deploy today?", expect: silent}
+  - {say: "Did anyone post the release notes to the customer?", expect: silent}
+  - {say: "Can you send me your update on the login bug?", expect: silent}
+  - {say: "Thanks everyone, good work this week.", expect: silent}
+  - {say: "thanks!", reply: true, expect: silent}
