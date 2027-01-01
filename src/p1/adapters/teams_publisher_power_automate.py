@@ -35,6 +35,7 @@ from p1.adapters.teams_publisher import TeamsPublisher
 
 CHANNEL_POST = "channel_post"
 DIRECT_MESSAGE = "direct_message"
+CHANNEL_REPLY = "channel_reply"
 
 # A flow's address carries its signature, which is all anyone needs to post through it. Errors get logged and shown,
 # so no address, and no signature on its own, is ever put in one.
@@ -81,10 +82,18 @@ class PowerAutomateTeamsPublisher(TeamsPublisher):
         team_id = self._team_id_for(channel_id) if self._team_id_for else None
         return self._post(action_type=CHANNEL_POST, target=channel_id, content=content, team_id=team_id)
 
+    def reply_to_channel_message(self, channel_id: str, message_id: str, content: str) -> dict:
+        team_id = self._team_id_for(channel_id) if self._team_id_for else None
+        return self._post(
+            action_type=CHANNEL_REPLY, target=channel_id, content=content, team_id=team_id, message_id=message_id,
+        )
+
     def post_direct_message(self, member_id: str, content: str) -> dict:
         return self._post(action_type=DIRECT_MESSAGE, target=member_id, content=content)
 
-    def _post(self, *, action_type: str, target: str, content: str, team_id: str | None = None) -> dict:
+    def _post(
+        self, *, action_type: str, target: str, content: str, team_id: str | None = None, message_id: str | None = None,
+    ) -> dict:
         # DEB's kill switch (PL-04, ADR-020): the last place anything can stop. Every real send of this program ends
         # here, so a send that got past every other check (or never went through one) is still not made.
         if kill_switch_pressed():
@@ -93,7 +102,8 @@ class PowerAutomateTeamsPublisher(TeamsPublisher):
             resp = self._client.post(
                 self._flow_url,
                 json={"action_type": action_type, "target": target, "content": content}
-                | ({"team_id": team_id} if team_id else {}),
+                | ({"team_id": team_id} if team_id else {})
+                | ({"message_id": message_id} if message_id else {}),
             )
         except httpx.RequestError as exc:
             raise PowerAutomatePublishError(

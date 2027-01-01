@@ -87,6 +87,7 @@ from p1.adapters.teams_reader import TeamsMessage
 from p1.adapters.teams_reader_graph import GraphTeamsReader
 from p1.blocker_agent.job import EVERY_MINUTES as BLOCKER_AGENT_MINUTES
 from p1.blocker_agent.job import run_blocker_agent_tick
+from p1.challenge.job import run_challenge_tick
 from p1.config.loader import ChannelConfigStore
 from p1.detection.pipeline import classify_and_persist
 from p1.escalations.escalation_job import run_escalation_job
@@ -268,7 +269,7 @@ def _pull_and_mirror(*, tenant_id: str, client_id: str, team_id: str, gateway, d
     _sync_supabase_mirror(db_path)
 
 
-def _poll_ingest(*, tenant_id: str, client_id: str, team_id: str, gateway, db_path: str) -> None:
+def _poll_ingest(*, tenant_id: str, client_id: str, team_id: str, gateway, db_path: str, publisher=None) -> None:
     """One ingestion tick. Never raises -- a failed poll (expired
     refresh token, a transient Graph error, a rate limit) is logged and
     skipped; the next scheduled tick tries again on its own. Nothing
@@ -301,6 +302,11 @@ def _poll_ingest(*, tenant_id: str, client_id: str, team_id: str, gateway, db_pa
         )
         _sync_supabase_mirror(db_path)
         _note_progress()  # only a read that got through: a skipped or failed one leaves the file to go stale
+        if publisher is not None:  # on the messages just read; it does nothing unless P1_ANSWER_CHALLENGES=1
+            run_challenge_tick(
+                channel_id=CHANNEL_ID, gateway=gateway, publisher=publisher, db_path=db_path, log=_log,
+                live_config=lambda: ChannelConfigStore().get_effective_config(CHANNEL_ID, db_path=db_path),
+            )
     except GraphAuthError as exc:
         _log(f"[ingest] SKIPPED -- {exc}")
     except Exception as exc:  # noqa: BLE001 -- a poll tick must never crash the scheduler thread
@@ -579,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         id=f"ingest_poll:{CHANNEL_ID}",
         kwargs={
             "tenant_id": tenant_id, "client_id": client_id, "team_id": team_id,
-            "gateway": gateway, "db_path": LIVE_DB_PATH,
+            "gateway": gateway, "db_path": LIVE_DB_PATH, "publisher": publisher,
         },
         next_run_time=datetime.now(),  # run one immediately, don't wait a full interval  # noqa: DTZ005
     )

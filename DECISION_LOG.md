@@ -6513,3 +6513,18 @@ Three things the DigitalT3 `production` branch has and this one did not, brought
   records without an end date have the same shape as before.
 
 The first two are kept in the file only, as in production: they are not edited on the Channels page.
+
+## 2027-01-01 — A person can challenge a summary in Teams
+
+A reply under a posted summary, or a new message that clearly disputes it, is checked against the channel's messages
+and answered in the same thread (`src/p1/challenge/`). The model only points at messages; code checks each quote and
+settles the case from facts. The summary never changes on someone's say-so: a message must show it.
+
+- A correction (`summary_corrections`, migration 0012) outranks the rules and the model, the update window included,
+  so what was added stays added when messages are read again. A challenge itself is not counted as an update.
+- Three answers per person per summary. Nobody approves a reply; the kill switch holds it.
+- Each answer is recorded as `challenge_corrected`, `challenge_unchanged` or `challenge_question`.
+- Off unless `P1_ANSWER_CHALLENGES=1`: the posting flow needs a `channel_reply` branch first.
+- The live "P1 Teams Publisher" flow got that branch the same day: a second condition ahead of the first, which
+  replies to `message_id` and then terminates, so the channel post and direct message steps are untouched.
+- Daily summaries only for now; project agents' Jira and Azure DevOps briefs are not covered.

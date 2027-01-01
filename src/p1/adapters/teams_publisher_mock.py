@@ -33,6 +33,7 @@ DEFAULT_LOG_PATH = Path("data/outbound_log.jsonl")
 
 CHANNEL_POST = "channel_post"
 DIRECT_MESSAGE = "direct_message"
+CHANNEL_REPLY = "channel_reply"
 
 
 def _now_iso() -> str:
@@ -50,12 +51,16 @@ class LogPublisher(TeamsPublisher):
     def post_direct_message(self, member_id: str, content: str) -> dict:
         return self._log(action_type=DIRECT_MESSAGE, target=member_id, content=content)
 
-    def _log(self, *, action_type: str, target: str, content: str) -> dict:
+    def reply_to_channel_message(self, channel_id: str, message_id: str, content: str) -> dict:
+        return self._log(action_type=CHANNEL_REPLY, target=channel_id, content=content, message_id=message_id)
+
+    def _log(self, *, action_type: str, target: str, content: str, **extra: str) -> dict:
         record = {
             "logged_at": _now_iso(),
             "action_type": action_type,
             "target": target,
             "content": content,
+            **extra,
         }
         with self._log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")

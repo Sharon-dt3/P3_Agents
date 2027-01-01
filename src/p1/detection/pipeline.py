@@ -44,6 +44,7 @@ from p1.detection.classifier import (
 )
 from p1.detection.rules import evaluate_message
 from p1.prompts import PromptRegistry
+from p1.storage.challenges_repo import ChallengeStore
 from p1.storage.classification_points_repo import ClassificationPointsStore
 from p1.storage.classifications_repo import ClassificationStore
 from p1.storage.db import DEFAULT_DB_PATH
@@ -71,6 +72,29 @@ def _edited_since(message: TeamsMessage, classified_at: str) -> bool:
         return False
     written = datetime.strptime(classified_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
     return parse_instant(message.edited_at) > written
+
+
+CORRECTION_RULE = "challenge_correction"
+
+
+def _apply_correction(message_id: str, label: str | None, store, points_store) -> ClassificationOutcome:
+    if label is None:
+        store.discard(message_id)
+        label = CLASSIFIER_NOISE_LABEL
+    else:
+        store.record(message_id=message_id, label=label, method="rule", confidence=None, rule_name=CORRECTION_RULE)
+        points_store.replace_for_message(message_id=message_id, points=[])
+    return ClassificationOutcome(
+        message_id=message_id, label=label, method="rule", confidence=None, rule_name=CORRECTION_RULE,
+        persisted=label != CLASSIFIER_NOISE_LABEL, uncertain=False,
+    )
+
+
+def apply_corrections(corrections: dict[str, str | None], db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    """Count these messages as a challenge settled them, now; classify_and_persist keeps them that way."""
+    store, points_store = ClassificationStore(db_path), ClassificationPointsStore(db_path)
+    for message_id, label in corrections.items():
+        _apply_correction(message_id, label, store, points_store)
 
 
 def classify_and_persist(
@@ -101,7 +125,14 @@ def classify_and_persist(
     outcomes: list[ClassificationOutcome] = []
     stored_verdicts = store.model_verdicts() if reuse_model_verdicts else {}
 
+    # What a person's challenge to a summary settled comes before any rule or model verdict (see p1.challenge).
+    corrections = ChallengeStore(db_path).corrections()
+
     for message in messages:
+        if message.id in corrections:
+            outcomes.append(_apply_correction(message.id, corrections[message.id], store, points_store))
+            continue
+
         rule_decision = evaluate_message(message, config)
 
         if rule_decision.settled:

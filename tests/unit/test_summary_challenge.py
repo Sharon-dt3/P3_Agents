@@ -1,0 +1,305 @@
+"""Challenging a posted summary: what gets answered, what gets corrected, and what is left alone.
+
+The model is a stand-in that says what each test wants it to say; everything it claims is checked by the real code,
+on a throwaway database, with the log publisher (nothing leaves the machine).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, time
+
+import pytest
+
+from p1.adapters.teams_publisher_mock import LogPublisher
+from p1.adapters.teams_reader import TeamsMessage
+from p1.challenge.job import run_challenge_tick
+from p1.config.schema import ChannelConfig
+from p1.detection.pipeline import classify_and_persist
+from p1.llm.gateway import LLMResponse
+from p1.storage.challenges_repo import ChallengeStore
+from p1.storage.classifications_repo import ClassificationStore
+from p1.storage.db import get_connection, init_db
+from p1.storage.digests_repo import DigestStore
+from p1.storage.messages_repo import MessageStore
+
+TZ = "Asia/Colombo"
+DAY = date(2025, 6, 2)  # a Monday
+CHANNEL = "c1"
+OTHER_CHANNEL = "c2"
+SUMMARY_ID = "summary-1"
+NOW = datetime.fromisoformat("2025-06-02T18:30:00+05:30")
+POSTED_SUMMARY = "**Channel One — Daily Summary (2025-06-02)**\n\n## What moved\n- **bob:** Deployed the export job. ([source](https://t/m-bob))"
+
+
+def config() -> ChannelConfig:
+    return ChannelConfig(
+        channel_id=CHANNEL, display_name="Channel One", allowlisted=True, roster=["alice", "bob"],
+        update_window_start=time(8, 0), update_window_end=time(17, 30), timezone=TZ,
+        working_days=["Mon", "Tue", "Wed", "Thu", "Fri"], length_floor=10, count_thread_replies=True,
+        ignore_bots=True, daily_digest_time=time(17, 30), weekly_digest_day="Fri", weekly_digest_time=time(17, 45),
+        channel_owner_id="alice",
+    )
+
+
+def say(db_path, message_id, author, at, body, *, channel=CHANNEL, root=None, label=None, bot=False):
+    MessageStore(db_path).upsert_messages([
+        TeamsMessage(
+            id=message_id, channel_id=channel, author_id=author, posted_at=f"{at}+05:30" if "+" not in at else at,
+            body=body, permalink=f"https://t/{message_id}", thread_root_id=root, is_bot=bot,
+        )
+    ])
+    if label:
+        ClassificationStore(db_path).record(message_id=message_id, label=label, method="model", confidence=0.9)
+
+
+@pytest.fixture()
+def db_path(tmp_path):
+    path = str(tmp_path / "test.db")
+    init_db(path)
+    conn = get_connection(path)
+    conn.execute("INSERT INTO channels (id, display_name, allowlisted) VALUES ('c1', 'Channel One', 1)")
+    conn.execute("INSERT INTO channels (id, display_name, allowlisted) VALUES ('c2', 'Channel Two', 1)")
+    for member in ("alice", "bob"):
+        conn.execute("INSERT INTO members (id, display_name) VALUES (?, ?)", (member, member.title()))
+    conn.commit()
+    conn.close()
+    say(path, "m-bob", "bob", "2025-06-02T10:00:00", "Deployed the export job.", label="update")
+    say(path, SUMMARY_ID, None, "2025-06-02T17:30:00", "<p><strong>Channel One — Daily Summary (2025-06-02)</strong></p>", bot=True)
+    digests = DigestStore(path)
+    key = f"{CHANNEL}:2025-06-02:daily"
+    digests.record(channel_id=CHANNEL, date="2025-06-02", type="daily", content=POSTED_SUMMARY, idempotency_key=key)
+    digests.mark_published(idempotency_key=key, published_at="2025-06-02T12:00:00+00:00")
+    return path
+
+
+def labelled(prompt: str, words: str) -> str:
+    """The M-number the prompt gave the message holding these words."""
+    block = prompt.split("Messages you may use as evidence")[1].split("Earlier in this same thread")[0]
+    for number, text in re.findall(r"^(M\d+)\. .*\n\s+\"(.*)\"$", block, re.MULTILINE):
+        if words in text:
+            return number
+    raise AssertionError(f"{words!r} was not given to the model:\n{block}")
+
+
+def dispute(*evidence, **extra):
+    """A model answer saying the summary missed these: (words in the message, belongs_in)."""
+
+    def answer(prompt):
+        found = [{"message": labelled(prompt, words), "quote": words, "belongs_in": where} for words, where in evidence]
+        return {"kind": "dispute", "verdict": "summary_wrong" if found else "no_evidence", "evidence": found, **extra}
+
+    return answer
+
+
+OTHER_TALK = {"kind": "other"}
+
+
+class Model:
+    """Answers the challenge check from a queue, and writes summary lines straight from the facts it is given."""
+
+    def __init__(self, *challenge_answers):
+        self.queue = list(challenge_answers)
+        self.asked: list[str] = []
+
+    def generate(self, prompt, **kwargs):
+        tool = kwargs["tool_choice"]["name"]
+        if tool == "summary_challenge":
+            self.asked.append(prompt)
+            answer = self.queue.pop(0)
+            text = json.dumps(answer(prompt) if callable(answer) else answer)
+        elif tool == "daily_summary_section":
+            facts = re.findall(r"message_id: (\S+)\n\s+author: \S+\n\s+text: \"(.*)\"", prompt)
+            text = json.dumps({"lines": [{"message_id": m, "text": body, "quote": body} for m, body in facts]})
+        else:
+            text = "{}"
+        return LLMResponse(
+            text=text, provider="anthropic", model="fake", prompt_tokens=1, completion_tokens=1, latency_ms=0.0,
+            cache_hit=False,
+        )
+
+
+@pytest.fixture()
+def publisher(tmp_path):
+    return LogPublisher(tmp_path / "sent.jsonl")
+
+
+def tick(db_path, model, publisher, *, now=NOW, env=None):
+    logs: list[str] = []
+    run_challenge_tick(
+        channel_id=CHANNEL, gateway=model, publisher=publisher, db_path=db_path, live_config=config, log=logs.append,
+        now=now, env={"P1_ANSWER_CHALLENGES": "1"} if env is None else env,
+    )
+    return logs
+
+
+def label_of(db_path, message_id):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute("SELECT label FROM classifications WHERE message_id = ?", (message_id,)).fetchone()
+    finally:
+        conn.close()
+    return row["label"] if row else None
+
+
+def test_a_message_read_as_chat_is_admitted_corrected_and_the_summary_reposted(db_path, publisher):
+    say(db_path, "m-alice", "alice", "2025-06-02T14:05:00", "Finished the login fix.", label="chatter")
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", label="update")
+
+    tick(db_path, Model(dispute(("Finished the login fix.", "update"))), publisher)
+
+    [reply] = publisher.read_log()
+    assert (reply["action_type"], reply["target"], reply["message_id"]) == ("channel_reply", CHANNEL, "m-ask")
+    assert "I have corrected the summary" in reply["content"]
+    assert "Your message at 14:05 was there and I left it out. That was my mistake" in reply["content"]
+    assert "Here is the corrected summary." in reply["content"] and "https://t/m-alice" in reply["content"]
+    assert label_of(db_path, "m-alice") == "update"
+    assert label_of(db_path, "m-ask") is None  # the complaint is not an update
+    assert "https://t/m-ask" not in reply["content"]
+    saved = ChallengeStore(db_path).get("m-ask")
+    assert saved.outcome == "corrected" and saved.answered_at
+    conn = get_connection(db_path)
+    sent = conn.execute("SELECT type, status, approver_id FROM proposals").fetchall()
+    conn.close()
+    assert [(row["type"], row["status"]) for row in sent] == [("challenge_corrected", "applied")]
+
+
+def test_something_posted_after_the_summary_is_added_and_stays_added_when_read_again(db_path, publisher):
+    say(db_path, "m-late", "alice", "2025-06-02T18:10:00", "Finished the login fix.")
+    tick(db_path, Model(dispute(("Finished the login fix.", "update"))), publisher)
+
+    [reply] = publisher.read_log()
+    assert "You posted at 18:10, after the summary went out at 17:30. I have added it" in reply["content"]
+    assert "https://t/m-late" in reply["content"]
+
+    # The next poll reads it again: posted outside the update window, it would be noise by rule.
+    messages = [TeamsMessage(
+        id="m-late", channel_id=CHANNEL, author_id="alice", posted_at="2025-06-02T18:10:00+05:30",
+        body="Finished the login fix.", permalink="https://t/m-late",
+    )]
+    [outcome] = classify_and_persist(messages, config(), Model(), db_path=db_path)
+    assert (outcome.label, outcome.rule_name) == ("update", "challenge_correction")
+    assert label_of(db_path, "m-late") == "update"
+
+
+def test_a_reply_under_the_summary_with_nothing_to_show_changes_nothing_and_asks_for_it(db_path, publisher):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", root=SUMMARY_ID)
+    tick(db_path, Model(dispute()), publisher)
+
+    [reply] = publisher.read_log()
+    assert reply["message_id"] == SUMMARY_ID  # answered in the same thread
+    assert "could not find that, so I have not changed the summary" in reply["content"]
+    assert "Channel One" in reply["content"] and "up to 18:30" in reply["content"]
+    assert ChallengeStore(db_path).get("m-ask").outcome == "unchanged"
+    assert DigestStore(db_path).get_by_idempotency_key(f"{CHANNEL}:2025-06-02:daily")["content"] == POSTED_SUMMARY
+
+
+def test_ordinary_messages_and_thanks_get_no_answer_and_are_asked_about_once(db_path, publisher):
+    say(db_path, "m-work", "alice", "2025-06-02T17:40:00", "Starting on the reports page now.", label="update")
+    say(db_path, "m-thanks", "bob", "2025-06-02T17:41:00", "Thanks for the summary.", root=SUMMARY_ID)
+    model = Model(OTHER_TALK, OTHER_TALK)
+    tick(db_path, model, publisher)
+    tick(db_path, model, publisher)
+
+    assert publisher.read_log() == []
+    assert len(model.asked) == 2
+    assert label_of(db_path, "m-work") == "update"  # still that person's own update
+
+
+def test_a_quote_the_message_does_not_hold_is_not_believed(db_path, publisher):
+    say(db_path, "m-alice", "alice", "2025-06-02T14:05:00", "Lunch anyone?", label="chatter")
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "You missed my login fix.", root=SUMMARY_ID)
+    made_up = {"kind": "dispute", "verdict": "summary_wrong",
+               "evidence": [{"message": "M2", "quote": "Finished the login fix.", "belongs_in": "update"}]}
+    tick(db_path, Model(made_up), publisher)
+
+    assert "have not changed the summary" in publisher.read_log()[0]["content"]
+    assert label_of(db_path, "m-alice") == "chatter"
+
+
+def test_a_post_in_another_channel_is_named_not_quoted_and_changes_nothing(db_path, publisher):
+    say(db_path, "m-away", "alice", "2025-06-02T15:00:00", "Finished the login fix.", channel=OTHER_CHANNEL, label="update")
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", root=SUMMARY_ID)
+    tick(db_path, Model(dispute(("Finished the login fix.", "update"))), publisher)
+
+    content = publisher.read_log()[0]["content"]
+    assert "I found your message at 15:00 in Channel Two, not in this channel" in content
+    assert "Finished the login fix." not in content
+    assert ChallengeStore(db_path).get("m-ask").reason == "elsewhere"
+
+
+def test_one_person_gets_three_answers_about_one_summary(db_path, publisher):
+    for number in range(4):
+        say(db_path, f"m-ask-{number}", "alice", f"2025-06-02T17:5{number}:00", "That is still wrong.", root=SUMMARY_ID)
+    model = Model(dispute(), dispute(), dispute())
+    tick(db_path, model, publisher)
+
+    assert len(publisher.read_log()) == 3
+    assert ChallengeStore(db_path).get("m-ask-3").outcome == "over_limit"
+
+
+def test_a_follow_up_in_the_thread_of_an_answered_challenge_is_about_the_same_summary(db_path, publisher):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!")
+    model = Model(dispute(), dispute(("Finished the login fix.", "update")))
+    tick(db_path, model, publisher)
+    say(db_path, "m-proof", "alice", "2025-06-02T18:00:00", "Finished the login fix.", root="m-ask")
+    tick(db_path, model, publisher)
+
+    _, second = publisher.read_log()
+    assert second["message_id"] == "m-ask" and "I have added it" in second["content"]
+    assert label_of(db_path, "m-proof") == "update"
+
+
+def test_a_failed_post_is_retried_without_asking_the_model_again(db_path, publisher):
+    class Down(LogPublisher):
+        def reply_to_channel_message(self, channel_id, message_id, content):
+            raise RuntimeError("the flow is down")
+
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", root=SUMMARY_ID)
+    model = Model(dispute())
+    tick(db_path, model, Down(publisher._log_path))
+    assert ChallengeStore(db_path).get("m-ask").answered_at is None
+
+    tick(db_path, model, publisher)
+    tick(db_path, model, publisher)
+    assert len(publisher.read_log()) == 1 and len(model.asked) == 1
+
+
+def test_it_is_off_until_switched_on_and_held_by_the_kill_switch(db_path, publisher, tmp_path, monkeypatch):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "I did post an update today!", root=SUMMARY_ID)
+    model = Model(dispute())
+    tick(db_path, model, publisher, env={})
+
+    flag = tmp_path / "kill"
+    flag.write_text("on")
+    monkeypatch.setenv("DEB_KILL_SWITCH_FILE", str(flag))
+    tick(db_path, model, publisher)
+    assert model.asked == [] and publisher.read_log() == []
+
+    flag.unlink()
+    tick(db_path, model, publisher)
+    assert len(publisher.read_log()) == 1
+
+
+def test_old_messages_and_the_models_links_are_left_out(db_path, publisher):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "Why is the export listed?", root=SUMMARY_ID)
+    model = Model({"kind": "question", "verdict": "summary_right", "summary_quote": "Deployed the export job.",
+                   "explanation": "Bob posted it. See [here](https://evil.example/x)."})
+    tick(db_path, model, publisher, now=datetime.fromisoformat("2025-06-09T09:00:00+05:30"))
+    assert model.asked == []
+
+    tick(db_path, model, publisher)
+    content = publisher.read_log()[0]["content"]
+    assert content.startswith("Bob posted it. See here") and "evil.example" not in content
+    assert ChallengeStore(db_path).get("m-ask").outcome == "explained"
+
+
+def test_an_explanation_that_guesses_someones_gender_is_not_posted(db_path, publisher):
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "Where is the export line from?", root=SUMMARY_ID)
+    tick(db_path, Model({"kind": "question", "verdict": "summary_right", "summary_quote": "Deployed the export job.",
+                         "evidence": [{"message": "M1", "quote": "Deployed the export job.", "belongs_in": "update"}],
+                         "explanation": "Bob said he deployed it."}), publisher)
+
+    content = publisher.read_log()[0]["content"]
+    assert content == "Bob at 10:00: “Deployed the export job.”"

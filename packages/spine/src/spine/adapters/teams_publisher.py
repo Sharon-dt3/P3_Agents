@@ -1,8 +1,9 @@
 """
 Teams publish adapter -- interface (CHN-22)
 
-Narrow interface for the only two things anything in this programme
-ever needs to write into Teams: a channel post and a direct message.
+Narrow interface for the only things anything in this programme
+ever needs to write into Teams: a channel post, a reply in a channel
+thread, and a direct message.
 Agent logic depends ONLY on this interface -- no Graph SDK type, no
 Power Automate request/response shape, may leak past it. LogPublisher
 and PowerAutomateTeamsPublisher are interchangeable behind it.
@@ -42,3 +43,8 @@ class TeamsPublisher(ABC):
         """Sends `content` to member_id as a private message -- never a
         channel post. Same return-value contract as
         post_channel_message."""
+
+    def reply_to_channel_message(self, channel_id: str, message_id: str, content: str) -> dict:
+        """Posts `content` as a reply in the thread of message_id (a top-level post) in the channel. Same
+        return-value contract as post_channel_message. Not every publisher can: one that cannot says so."""
+        raise NotImplementedError(f"{type(self).__name__} cannot reply in a thread")
