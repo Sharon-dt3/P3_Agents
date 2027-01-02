@@ -17,7 +17,7 @@ from p1.adapters.teams_reader import TeamsMessage
 from p1.challenge.job import run_challenge_tick
 from p1.config.schema import ChannelConfig
 from p1.detection.pipeline import classify_and_persist
-from p1.llm.gateway import LLMResponse
+from p1.llm.gateway import LLMGatewayError, LLMResponse
 from p1.storage.challenges_repo import ChallengeStore
 from p1.storage.classifications_repo import ClassificationStore
 from p1.storage.db import get_connection, init_db
@@ -336,3 +336,87 @@ def test_a_sentence_naming_a_message_by_its_label_is_not_posted(db_path, publish
     [reply] = publisher.read_log()
     assert "M1" not in reply["content"] and "The export job is listed." in reply["content"]
 
+
+
+# -- when Claude does not answer: the local model is only asked what one message reports ----------------------------
+
+
+class Refused:
+    """Claude refuses the long question; the local model is asked about one message at a time."""
+
+    provider = "bedrock"
+
+    def __init__(self, *labels):
+        self.labels = list(labels)
+        self.asked: list[str] = []
+        self.writer = Model()
+
+    def generate(self, prompt, **kwargs):
+        tool = kwargs["tool_choice"]["name"]
+        if tool == "summary_challenge":
+            assert kwargs["fallback"] is False
+            raise LLMGatewayError("403")
+        if tool != "summary_line":
+            return self.writer.generate(prompt, **kwargs)
+        self.asked.append(prompt)
+        return LLMResponse(
+            text=json.dumps({"belongs_in": self.labels.pop(0)}), provider="ollama", model="fake", prompt_tokens=1,
+            completion_tokens=1, latency_ms=0.0, cache_hit=False, degraded=True,
+        )
+
+
+def test_without_claude_a_missed_update_is_still_added(db_path, publisher):
+    say(db_path, "m-alice", "alice", "2025-06-02T14:05:00", "Finished the login fix.", label="chatter")
+    say(db_path, "m-ask", "alice", "2025-06-02T17:50:00", "You left me out of the summary.")
+
+    tick(db_path, Refused("update"), publisher)
+
+    [reply] = publisher.read_log()
+    assert "I have corrected the summary" in reply["content"] and "https://t/m-alice" in reply["content"]
+    assert ChallengeStore(db_path).get("m-ask").outcome == "corrected"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Today's update: I fixed the login page and wrote its tests.",
+        "I finished the daily summary feature and reviewed two pull requests.",
+        "I am working on RSA-1. move it to In Progress",
+        "Who is handling the deploy today?",
+    ],
+)
+def test_without_claude_ordinary_posts_are_left_alone_and_nothing_is_asked(db_path, publisher, text):
+    say(db_path, "m-say", "alice", "2025-06-02T17:50:00", text)
+    model = Refused()
+
+    tick(db_path, model, publisher)
+
+    assert publisher.read_log() == [] and model.asked == []
+
+
+def test_without_claude_news_inside_a_complaint_is_added(db_path, publisher):
+    say(db_path, "m-say", "alice", "2025-06-02T17:50:00", "You left me out, I finished the export today.")
+
+    tick(db_path, Refused("update"), publisher)
+
+    [reply] = publisher.read_log()
+    assert "I finished the export today." in reply["content"] and "https://t/m-say" in reply["content"]
+
+
+def test_without_claude_a_bare_claim_changes_nothing(db_path, publisher):
+    say(db_path, "m-say", "alice", "2025-06-02T17:50:00", "I did post an update")
+    model = Refused()
+
+    tick(db_path, model, publisher)
+
+    [reply] = publisher.read_log()
+    assert "have not changed the summary" in reply["content"] and model.asked == []
+
+
+def test_without_claude_a_question_is_answered_with_the_listed_message(db_path, publisher):
+    say(db_path, "m-say", "alice", "2025-06-02T17:50:00", "Why is the export job listed?", root=SUMMARY_ID)
+
+    tick(db_path, Refused(), publisher)
+
+    [reply] = publisher.read_log()
+    assert "Deployed the export job." in reply["content"] and "I have corrected" not in reply["content"]

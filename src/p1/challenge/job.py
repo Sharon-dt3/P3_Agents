@@ -219,6 +219,7 @@ class _Pass:
             author=self.name_of(message.author_id),
             message_text=message.text,
             under_summary=candidate.under_summary,
+            message_id=message.id,
         )
 
     def heading(self, m: Message, candidate: Candidate, summary_text: str, labels) -> str:

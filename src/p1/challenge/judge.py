@@ -7,6 +7,7 @@ from the summary must be in the summary. A "the summary is wrong" with no proof 
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -14,9 +15,12 @@ from typing import Literal
 from pydantic import BaseModel
 
 from p1.challenge.find import Message
+from p1.llm.gateway import LLMGatewayError
 from p1.llm.structured import generate_structured
 from p1.prompts import PromptRegistry
 from p1.reporting.blocker_followup import plain_text
+
+logger = logging.getLogger("p1.challenge")
 
 CAPABILITY = "chn25_summary_challenge"
 _TOKENS = 2048
@@ -73,6 +77,7 @@ class Question:
     author: str
     message_text: str
     under_summary: bool  # a reply in the summary's thread: it is about the summary, whatever its words
+    message_id: str = ""
 
 
 def _short(text: str, limit: int = _TEXT_LIMIT) -> str:
@@ -109,13 +114,24 @@ def _complains(draft: ChallengeDraft, question: Question) -> bool:
     return question.under_summary or (bool(words) and words in plain_text(question.message_text))
 
 
+class _NoStandIn:
+    """The gateway, without the local model answering the one long question in Claude's place."""
+
+    def __init__(self, gateway):
+        self._gateway = gateway
+
+    def generate(self, prompt, **kwargs):
+        return self._gateway.generate(prompt, fallback=False, **kwargs)
+
+
 def judge(gateway, question: Question, *, registry: PromptRegistry | None = None) -> Judgement:
     """May raise: the caller leaves the message for the next pass."""
     blocks = [
         f'M{number}. {heading}\n    "{_short(message.text)}"'
         for number, (message, heading) in enumerate(question.evidence, start=1)
     ]
-    prompt = (registry or PromptRegistry()).get(CAPABILITY).render(
+    registry = registry or PromptRegistry()
+    prompt = registry.get(CAPABILITY).render(
         summary_day=question.summary_day,
         summary_time=question.summary_time,
         summary_text=_short(question.summary_text, _SUMMARY_LIMIT),
@@ -125,7 +141,17 @@ def judge(gateway, question: Question, *, registry: PromptRegistry | None = None
         author=question.author,
         message_text=_short(question.message_text),
     )
-    draft = generate_structured(gateway, prompt, ChallengeDraft, tool_name="summary_challenge", max_tokens=_TOKENS)
+    draft = None
+    if getattr(gateway, "provider", None) != "ollama":
+        try:
+            draft = generate_structured(_NoStandIn(gateway), prompt, ChallengeDraft, tool_name="summary_challenge", max_tokens=_TOKENS)
+        except LLMGatewayError as exc:
+            logger.warning("Claude did not judge a challenge, so the local route does: %s", exc)
+    if draft is None:
+        # imported here, because that module builds on this one
+        from p1.challenge.judge_local import local_draft
+
+        draft = local_draft(gateway, question, registry)
     return checked(draft, question)
 
 

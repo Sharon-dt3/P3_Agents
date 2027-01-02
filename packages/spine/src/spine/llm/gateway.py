@@ -207,8 +207,11 @@ class LLMGateway:
         tools: list[dict] | None = None,
         tool_choice: dict | None = None,
         skip_cache: bool = False,
+        fallback: bool = True,
     ) -> LLMResponse:
-        """The one call site every P1 capability must go through."""
+        """The one call site every P1 capability must go through.
+
+        ``fallback=False`` raises instead of letting the local model stand in, for a caller with its own way of asking it."""
         cache_key = self._cache_key(prompt, system, max_tokens, temperature, tools, tool_choice)
 
         if not skip_cache:
@@ -231,7 +234,7 @@ class LLMGateway:
             # fallback on exhaustion; a request already targeting Ollama,
             # or an unrecognized provider, has nowhere further to fall
             # back to and simply re-raises.
-            if self.provider not in ("anthropic", "bedrock"):
+            if not fallback or self.provider not in ("anthropic", "bedrock"):
                 raise
             # The original exception (exc) must be logged here, not just
             # swallowed -- CHN-26 found that a bare `except

@@ -101,3 +101,5 @@ reproducible against the version they actually used.
   configured provider (Bedrock, Ollama, etc.) -- not a real capability,
   just an ad-hoc diagnostic that still has to follow this repo's own
   rule. Current version: v1.
+
+- `chn25_summary_challenge_line` (CHN-25) -- asked only when Claude does not answer a challenge and the small local model has to: what one message reports (update, blocker, decision, question or none). Fixed rules in `p1/challenge/judge_local.py` decide the rest. Current version: v1.
