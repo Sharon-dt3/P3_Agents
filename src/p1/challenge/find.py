@@ -4,7 +4,8 @@ A message is looked at when a person wrote it and it is one of:
 
 - a reply under a posted summary;
 - a reply in a thread where the agent has already answered a challenge;
-- a new message posted after a summary: it is about the latest one at the time it was posted.
+- a new message posted after a summary: it is about the latest daily one at the time it was posted, or the latest
+  weekly roll-up when it speaks of the week's report.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from p1.storage.db import get_connection
 
 LOOK_BACK = timedelta(hours=72)  # long enough for a weekend the machine slept through, not for old history
 _TITLE = re.compile(r"— Daily Summary \((\d{4}-\d{2}-\d{2})\)")
+_WEEKLY_TITLE = re.compile(r"— Weekly Roll-up \((\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})\)")
+_ABOUT_BRIEF = re.compile(r"\b(?:brief|end[- ]of[- ]day)\b", re.IGNORECASE)  # the project agent's report, not this one's
+_ABOUT_WEEKLY = re.compile(r"\b(?:weekly|roll[- ]?up)\b", re.IGNORECASE)
 _TITLE_WITHIN = 200  # characters: a summary's title is its first line
 
 
@@ -48,7 +52,20 @@ class Message:
 @dataclass(frozen=True)
 class Summary:
     message: Message
-    day: date
+    day: date  # the day it is for; a weekly roll-up's last day
+    first: date | None = None  # a weekly roll-up's first day
+
+    @property
+    def weekly(self) -> bool:
+        return self.first is not None
+
+    @property
+    def first_day(self) -> date:
+        return self.first or self.day
+
+    @property
+    def kind(self) -> str:
+        return "weekly" if self.weekly else "daily"
 
 
 @dataclass(frozen=True)
@@ -83,21 +100,21 @@ def load_messages(db_path: str | Path, *, channel_id: str | None = None) -> list
     return sorted(found, key=lambda message: (message.at, message.id))
 
 
-def published_days(db_path: str | Path, channel_id: str) -> set[str]:
+def published_days(db_path: str | Path, channel_id: str, kind: str = "daily") -> set[str]:
     conn = get_connection(db_path)
     try:
         rows = conn.execute(
-            "SELECT date FROM digests WHERE channel_id = ? AND type = 'daily' AND published_at IS NOT NULL",
-            (channel_id,),
+            "SELECT date FROM digests WHERE channel_id = ? AND type = ? AND published_at IS NOT NULL",
+            (channel_id, kind),
         ).fetchall()
     finally:
         conn.close()
     return {row["date"] for row in rows}
 
 
-def find_summaries(messages: list[Message], published: set[str]) -> list[Summary]:
-    """This agent's posted daily summaries among the channel's messages: a top-level bot post with the summary's
-    title, for a day the agent's own record says it published."""
+def find_summaries(messages: list[Message], published: set[str], weekly: set[str] = frozenset()) -> list[Summary]:
+    """This agent's posted daily summaries and weekly roll-ups among the channel's messages: a top-level bot post
+    with the report's title, for a day the agent's own record says it published (`weekly`: a roll-up's last day)."""
     found = []
     for message in messages:
         if not message.is_bot or message.thread_root_id is not None:
@@ -105,6 +122,9 @@ def find_summaries(messages: list[Message], published: set[str]) -> list[Summary
         title = _TITLE.search(message.text[:_TITLE_WITHIN])
         if title and title.group(1) in published:
             found.append(Summary(message, date.fromisoformat(title.group(1))))
+        week = _WEEKLY_TITLE.search(message.text[:_TITLE_WITHIN])
+        if week and week.group(2) in weekly:
+            found.append(Summary(message, date.fromisoformat(week.group(2)), date.fromisoformat(week.group(1))))
     return found
 
 
@@ -123,8 +143,10 @@ def find_candidates(
         under = root is not None and (root in by_id or root in answered)
         if under:
             summary = by_id.get(root) or by_id.get(answered[root])
-        elif root is None:
-            earlier = [s for s in summaries if s.message.at < message.at]
+        elif root is None and not _ABOUT_BRIEF.search(message.text):
+            # a new message is about the daily summary unless it speaks of the weekly one
+            wanted = bool(_ABOUT_WEEKLY.search(message.text))
+            earlier = [s for s in summaries if s.message.at < message.at and s.weekly == wanted]
             summary = earlier[-1] if earlier else None
         else:
             summary = None  # a reply in some other conversation

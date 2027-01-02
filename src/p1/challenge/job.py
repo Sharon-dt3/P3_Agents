@@ -26,6 +26,7 @@ from p1.challenge.decide import SECTION_NAMES, Decision, Facts, decide
 from p1.challenge.find import (
     Candidate,
     Message,
+    Summary,
     find_candidates,
     find_summaries,
     load_messages,
@@ -37,6 +38,7 @@ from p1.detection.pipeline import apply_corrections
 from p1.publishing.daily_job import AUTO_APPROVE_APPROVER_ID
 from p1.reporting.daily_summary import generate_and_persist_daily_summary
 from p1.reporting.facts import inert_markdown
+from p1.reporting.weekly_summary import generate_and_persist_weekly_rollup
 from p1.storage.challenges_repo import (
     CORRECTED,
     EXPLAINED,
@@ -94,7 +96,10 @@ class _Pass:
     def run(self) -> None:
         self.send_waiting()  # an answer that did not get out last time
         messages = load_messages(self.db_path, channel_id=self.channel_id)
-        summaries = find_summaries(messages, published_days(self.db_path, self.channel_id))
+        summaries = find_summaries(
+            messages, published_days(self.db_path, self.channel_id),
+            published_days(self.db_path, self.channel_id, "weekly"),
+        )
         if not summaries:
             return
         for candidate in find_candidates(messages, summaries, self.channel_id, self.db_path, self.now):
@@ -124,7 +129,7 @@ class _Pass:
         record = replace(record, attempts=record.attempts + 1)
         self.store.save(record)  # counted before the model is asked, so a failure is not tried for ever
 
-        digest = DigestStore(self.db_path).get_by_idempotency_key(f"{self.channel_id}:{record.summary_date}:daily")
+        digest = DigestStore(self.db_path).get_by_idempotency_key(f"{self.channel_id}:{record.summary_date}:{summary.kind}")
         summary_text = (digest or {}).get("content") or summary.message.text
         labels = self.labels()
         judgement = judge(self.gateway, self.question(candidate, messages, summary_text, labels))
@@ -149,17 +154,18 @@ class _Pass:
         self.log(f"[challenge] message {message.id}: {decision.outcome} ({decision.reason})")
 
     def corrected_summary(self, candidate: Candidate, decision: Decision) -> str:
-        result = generate_and_persist_daily_summary(
-            self.channel_id, candidate.summary.day, self.config, self.gateway, db_path=self.db_path,
-        )
+        weekly = candidate.summary.weekly
+        write = generate_and_persist_weekly_rollup if weekly else generate_and_persist_daily_summary
+        result = write(self.channel_id, candidate.summary.day, self.config, self.gateway, db_path=self.db_path)
         # The writing step can leave a line out. What was just promised as added is then stated underneath.
-        missing = [item for item in decision.added if item.message.permalink not in result.content]
+        # A roll-up counts updates without listing them, so there is nothing to add underneath it.
+        missing = [] if weekly else [item for item in decision.added if item.message.permalink not in result.content]
         added = "".join(
             f"\n- {SECTION_NAMES[item.belongs_in]}: **{self.name_of(item.message.author_id)}:** "
             f"{inert_markdown(item.quote)} ([source]({item.message.permalink}))"
             for item in missing
         )
-        corrected = f"Here is the corrected summary.\n\n{result.content}"
+        corrected = f"Here is the corrected {report_name(candidate.summary)}.\n\n{result.content}"
         return f"{corrected}\n\nAlso added:{added}" if added else corrected
 
     # -- what the model and the decision are given ------------------------
@@ -190,14 +196,14 @@ class _Pass:
 
     def question(self, candidate, messages, summary_text, labels) -> Question:
         message, summary = candidate.message, candidate.summary
-        day = summary.day
+        day, first = summary.day, summary.first_day
         here = [
             m for m in messages
-            if not m.is_bot and m.author_id and (self.local(m.at).date() == day or m.at > summary.message.at)
+            if not m.is_bot and m.author_id and (first <= self.local(m.at).date() <= day or m.at > summary.message.at)
         ]
         elsewhere = [
             m for m in load_messages(self.db_path)
-            if m.channel_id != self.channel_id and m.author_id == message.author_id and self.local(m.at).date() >= day
+            if m.channel_id != self.channel_id and m.author_id == message.author_id and self.local(m.at).date() >= first
         ]
         chosen = sorted(here + elsewhere, key=lambda m: (m.at, m.id))[-_MAX_EVIDENCE:]
         if all(m.id != message.id for m in chosen):
@@ -208,7 +214,9 @@ class _Pass:
             if root and (m.thread_root_id == root or m.id == root) and m.at < message.at and m.id != summary.message.id
         ][-_THREAD_LINES:]
         return Question(
-            summary_day=day.strftime("%d %b %Y"),
+            summary_day=(
+                f"{first:%d %b} to {day:%d %b %Y} (the weekly roll-up)" if summary.weekly else day.strftime("%d %b %Y")
+            ),
             summary_time=self.local(summary.message.at).strftime("%H:%M"),
             summary_text=summary_text,
             evidence=tuple((m, self.heading(m, candidate, summary_text, labels)) for m in chosen),
@@ -238,6 +246,8 @@ class _Pass:
             author_id=candidate.message.author_id,
             channel_id=self.channel_id,
             summary_day=candidate.summary.day,
+            first_day=candidate.summary.first,
+            report=report_name(candidate.summary),
             summary_at=candidate.summary.message.at,
             now=self.now,
             timezone=self.config.timezone,
@@ -286,6 +296,10 @@ class _Pass:
                 db_path=self.db_path,
             )
         self.store.mark_answered(record.message_id)
+
+
+def report_name(summary: Summary) -> str:
+    return "weekly roll-up" if summary.weekly else "summary"
 
 
 def _wants_an_answer(judgement: Judgement) -> bool:

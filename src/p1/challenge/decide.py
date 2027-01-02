@@ -22,6 +22,13 @@ SECTION_NAMES = {
     "decision": "Decisions taken",
     "question": "Questions and requests",
 }
+WEEKLY_SECTION_NAMES = {
+    "update": "Participation",
+    "blocker": "Recurring blockers",
+    "decision": "Decisions this week",
+    "question": "Questions and requests that went unanswered all week",
+}
+_COUNTED_NOT_LISTED = ("update", "blocker")  # a roll-up counts these; it lists a blocker only when it recurs
 _QUOTE_LIMIT = 300
 
 
@@ -40,6 +47,12 @@ class Facts:
     listed_labels: dict[str, set[str]]  # message id -> the labels it is counted under now
     name_of: object  # member id -> display name
     channel_name: object  # channel id -> display name
+    first_day: date | None = None  # a weekly roll-up's first day; summary_day is then its last
+    report: str = "summary"  # what the person is answered about: "summary" or "weekly roll-up"
+
+    @property
+    def sections(self) -> dict[str, str]:
+        return SECTION_NAMES if self.first_day is None else WEEKLY_SECTION_NAMES
 
 
 @dataclass(frozen=True)
@@ -80,13 +93,14 @@ def _standing(item: Evidence, facts: Facts) -> str:
     """"fix", or why this message changes nothing."""
     if item.message.channel_id != facts.channel_id:
         return "elsewhere"
-    if _local(item.message.at, facts).date() != facts.summary_day:
+    if not (facts.first_day or facts.summary_day) <= _local(item.message.at, facts).date() <= facts.summary_day:
         return "other_day"
     if item.message.author_id not in facts.roster:
         return "not_member"
     if item.belongs_in == NOT_LISTED:
         return "fix" if _is_listed(item, facts) else "already"
-    if _is_listed(item, facts) and item.belongs_in in facts.listed_labels.get(item.message.id, set()):
+    counted = facts.first_day is not None and item.belongs_in in _COUNTED_NOT_LISTED
+    if (counted or _is_listed(item, facts)) and item.belongs_in in facts.listed_labels.get(item.message.id, set()):
         return "already"
     return "fix"
 
@@ -99,7 +113,7 @@ def _fix_line(item: Evidence, facts: Facts) -> str:
         who = "You" if item.message.author_id == facts.author_id else facts.name_of(item.message.author_id)
         return f"{who} posted at {when}, after the summary went out at {_time(facts.summary_at, facts)}. I have added it: {said}"
     if _is_listed(item, facts):
-        return f"{_whose(item, facts)} message at {when} was under the wrong heading. It belongs under {SECTION_NAMES[item.belongs_in]}: {said}"
+        return f"{_whose(item, facts)} message at {when} was under the wrong heading. It belongs under {facts.sections[item.belongs_in]}: {said}"
     return f"{_whose(item, facts)} message at {when} was there and I left it out. That was my mistake: {said}"
 
 
@@ -108,21 +122,26 @@ def _unchanged_line(item: Evidence, reason: str, facts: Facts) -> str:
     if reason == "elsewhere":
         return (
             f"I found your message at {when} in {facts.channel_name(item.message.channel_id)}, not in this channel. This "
-            "summary covers only this channel, so I have not changed it. Post it here if it belongs here."
+            f"{facts.report} covers only this channel, so I have not changed it. Post it here if it belongs here."
         )
     if reason == "other_day":
         day = _local(item.message.at, facts).strftime("%d %b")
+        if facts.first_day is not None:
+            return (
+                f"That message is from {day}, outside the week of {facts.first_day:%d %b} to {facts.summary_day:%d %b}, "
+                f"so I have not changed the {facts.report}: {_quote(item.quote)}"
+            )
         return (
             f"That message is from {day}, so it belongs to that day's summary and not to the one for "
             f"{facts.summary_day.strftime('%d %b')}. I have not changed it: {_quote(item.quote)}"
         )
     if reason == "not_member":
         return (
-            f"{_whose(item, facts)} message is here, but the summary counts only this channel's listed members, so I have "
+            f"{_whose(item, facts)} message is here, but the {facts.report} counts only this channel's listed members, so I have "
             f"not changed it: {_quote(item.quote)}"
         )
-    where = SECTION_NAMES.get(item.belongs_in)
-    held = f"I checked, and the summary already has it{f' under {where}' if where else ''}" if where else "I checked, and the summary does not list it"
+    where = facts.sections.get(item.belongs_in)
+    held = f"I checked, and the {facts.report} already has it under {where}" if where else f"I checked, and the {facts.report} does not list it"
     return f"{held}, so I have not changed anything: {_quote(item.quote)}"
 
 
@@ -143,15 +162,16 @@ def decide(judgement: Judgement, facts: Facts) -> Decision:
         return Decision(EXPLAINED, "question", answer)
     if judgement.verdict == RIGHT:
         answer = _paragraphs(
-            "I checked, and I have not changed the summary.",
+            f"I checked, and I have not changed the {facts.report}.",
             judgement.explanation,
-            f"The summary says: {_quote(judgement.summary_quote)}" if judgement.summary_quote else "",
+            f"The {facts.report} says: {_quote(judgement.summary_quote)}" if judgement.summary_quote else "",
             *[_evidence_line(item, facts) for item in judgement.evidence],
         )
         return Decision(UNCHANGED, "summary_right", answer)
+    period = f"{facts.summary_day:%d %b}" if facts.first_day is None else f"{facts.first_day:%d %b} to {facts.summary_day:%d %b}"
     answer = (
-        f"I looked at the messages in {facts.channel_name(facts.channel_id)} for {facts.summary_day.strftime('%d %b')}, "
-        f"up to {_time(facts.now, facts)}, and could not find that, so I have not changed the summary. Reply here with the "
+        f"I looked at the messages in {facts.channel_name(facts.channel_id)} for {period}, "
+        f"up to {_time(facts.now, facts)}, and could not find that, so I have not changed the {facts.report}. Reply here with the "
         "update, or say which message you mean, and I will check again."
     )
     return Decision(UNCHANGED, "no_message", answer)
@@ -166,7 +186,7 @@ def _decide_wrong(judgement: Judgement, facts: Facts) -> Decision:
     return Decision(
         CORRECTED,
         "corrected",
-        _paragraphs("You are right. I have corrected the summary.", *[_fix_line(item, facts) for item in fixes]),
+        _paragraphs(f"You are right. I have corrected the {facts.report}.", *[_fix_line(item, facts) for item in fixes]),
         corrections={item.message.id: None if item.belongs_in == NOT_LISTED else item.belongs_in for item in fixes},
         added=tuple(item for item in fixes if item.belongs_in != NOT_LISTED),
     )

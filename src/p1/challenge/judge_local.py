@@ -32,8 +32,8 @@ CAPABILITY = "chn25_summary_challenge_line"
 _EARLIER = 6  # of the challenger's own unlisted messages, the latest ones
 
 _ABOUT = re.compile(
-    r"\bsummary (?:is|was|has|says|shows|does|did|missed|left|lists?)\b"
-    r"|\b(?:in|from|on|to) (?:the|this|your|today['’]?s) (?:daily )?summary\b"
+    r"\b(?:summary|roll[- ]?up) (?:is|was|has|says|shows|does|did|missed|left|lists?)\b"
+    r"|\b(?:in|from|on|to) (?:the|this|your|today['’]?s|this week['’]?s) (?:daily |weekly )?(?:summary|roll[- ]?up)\b"
     r"|\bleft (?:me|us|my \w+|it|this|that) (?:out|off)\b|\bleft out\b"
     r"|\b(?:you|it)(?:['’]ve| have)? (?:missed|forgot|skipped)\b|\b(?:missed|forgot) mine\b"
     r"|\b(?:my|our) (?:\w+ )?(?:update|work|blocker) (?:is |was )?(?:missing|not (?:there|listed|included))\b"

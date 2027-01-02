@@ -118,6 +118,8 @@ class Model:
         elif tool == "daily_summary_section":
             facts = re.findall(r"message_id: (\S+)\n\s+author: \S+\n\s+text: \"(.*)\"", prompt)
             text = json.dumps({"lines": [{"message_id": m, "text": body, "quote": body} for m, body in facts]})
+        elif tool == "weekly_narrative":
+            text = json.dumps({"narrative": "A quiet week."})
         else:
             text = "{}"
         return LLMResponse(
@@ -420,3 +422,79 @@ def test_without_claude_a_question_is_answered_with_the_listed_message(db_path, 
 
     [reply] = publisher.read_log()
     assert "Deployed the export job." in reply["content"] and "I have corrected" not in reply["content"]
+
+
+# The weekly roll-up is challenged the same way, over its seven days.
+
+WEEKLY_ID = "weekly-1"
+POSTED_WEEKLY = "**Channel One — Weekly Roll-up (2025-05-31 to 2025-06-06)**\n\n## Participation\n- **Alice:** 0% (0/5 days)"
+FRIDAY_EVENING = datetime.fromisoformat("2025-06-06T19:00:00+05:30")
+
+
+def post_weekly(db_path):
+    say(db_path, WEEKLY_ID, None, "2025-06-06T17:45:00",
+        "<p><strong>Channel One — Weekly Roll-up (2025-05-31 to 2025-06-06)</strong></p>", bot=True)
+    digests = DigestStore(db_path)
+    key = f"{CHANNEL}:2025-06-06:weekly"
+    digests.record(channel_id=CHANNEL, date="2025-06-06", type="weekly", content=POSTED_WEEKLY, idempotency_key=key)
+    digests.mark_published(idempotency_key=key, published_at="2025-06-06T12:15:00+00:00")
+
+
+def test_a_challenge_under_the_weekly_roll_up_recounts_the_week_and_reposts_it(db_path, publisher):
+    say(db_path, "m-alice", "alice", "2025-06-03T14:05:00", "Finished the login fix.", label="chatter")
+    post_weekly(db_path)
+    say(db_path, "m-ask", "alice", "2025-06-06T18:00:00", "You missed my login fix on Tuesday.", root=WEEKLY_ID)
+
+    tick(db_path, Model(dispute(("Finished the login fix.", "update"))), publisher, now=FRIDAY_EVENING)
+
+    [reply] = publisher.read_log()
+    assert reply["message_id"] == WEEKLY_ID
+    assert "You are right. I have corrected the weekly roll-up." in reply["content"]
+    assert "Here is the corrected weekly roll-up." in reply["content"]
+    assert "Weekly Roll-up (2025-05-31 to 2025-06-06)" in reply["content"]
+    assert "could not add a line" not in reply["content"]  # a roll-up counts updates, it does not list them
+    assert label_of(db_path, "m-alice") == "update"
+    stored = DigestStore(db_path).get_by_idempotency_key(f"{CHANNEL}:2025-06-06:weekly")
+    assert "**Alice**: 20% (1 of 5 working days" in stored["content"] and stored["published_at"]
+
+
+def test_an_update_the_roll_up_already_counts_changes_nothing(db_path, publisher):
+    say(db_path, "m-alice", "alice", "2025-06-03T14:05:00", "Finished the login fix.", label="update")
+    post_weekly(db_path)
+    say(db_path, "m-ask", "alice", "2025-06-06T18:00:00", "You missed my login fix on Tuesday.", root=WEEKLY_ID)
+
+    tick(db_path, Model(dispute(("Finished the login fix.", "update"))), publisher, now=FRIDAY_EVENING)
+
+    assert "the weekly roll-up already has it under Participation" in publisher.read_log()[0]["content"]
+
+
+def test_a_message_from_before_the_week_is_not_added_to_the_roll_up(db_path, publisher):
+    say(db_path, "m-old", "alice", "2025-05-28T14:05:00", "Finished the login fix.", label="chatter")
+    post_weekly(db_path)
+    say(db_path, "m-ask", "alice", "2025-06-06T18:00:00", "You missed my login fix.", root=WEEKLY_ID)
+    asked = Model({"kind": "dispute", "verdict": "no_evidence", "evidence": [], "complaint": "You missed my login fix."})
+
+    tick(db_path, asked, publisher, now=FRIDAY_EVENING)
+
+    assert "Finished the login fix." not in asked.asked[0]  # not given as evidence
+    assert "31 May to 06 Jun" in publisher.read_log()[0]["content"]
+
+
+def test_a_new_message_is_about_the_daily_summary_unless_it_speaks_of_the_week(db_path, publisher):
+    post_weekly(db_path)
+    say(db_path, "m-day", "alice", "2025-06-06T18:00:00", "The summary missed my update.")
+    say(db_path, "m-week", "bob", "2025-06-06T18:01:00", "The weekly roll-up has my week wrong.")
+
+    tick(db_path, Model(dispute(), dispute()), publisher, now=FRIDAY_EVENING)
+
+    about = {reply["message_id"]: reply["content"] for reply in publisher.read_log()}
+    assert "changed the summary" in about["m-day"]
+    assert "changed the weekly roll-up" in about["m-week"]
+
+
+def test_a_new_message_about_a_brief_is_left_to_the_project_agent(db_path, publisher):
+    say(db_path, "m-brief", "alice", "2025-06-02T18:00:00", "The morning brief is wrong about the export.")
+    model = Model()
+    tick(db_path, model, publisher)
+
+    assert model.asked == [] and publisher.read_log() == []
